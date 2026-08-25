@@ -1,0 +1,44 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-puebla_ride}
+      POSTGRES_USER: ${POSTGRES_USER:-puebla_ride}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-puebla_ride_local_password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-puebla_ride} -d ${POSTGRES_DB:-puebla_ride}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-puebla_ride}:${POSTGRES_PASSWORD:-puebla_ride_local_password}@postgres:5432/${POSTGRES_DB:-puebla_ride}
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-change-before-production}
+      DEMO_DATA: ${DEMO_DATA:-true}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost,http://127.0.0.1}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/health"]
+      interval: 8s
+      timeout: 4s
+      retries: 10
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "${APP_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
