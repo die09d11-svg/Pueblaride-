@@ -22,3 +22,9 @@ export async function api(path, options = {}) {
   }
   return data;
 }
+
+export function websocketUrl() {
+  const token = getToken();
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token || "")}`;
+}

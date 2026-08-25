@@ -45,11 +45,16 @@ export default function MapPicker({
   currentLocation,
   otherLocation,
   nearbyDrivers = [],
+  routePoints = [],
   pickMode,
   onPick,
 }) {
   const center = currentLocation || origin || { lat: 19.0414, lng: -98.2063 };
-  const line = origin && destination ? [[origin.lat, origin.lng], [destination.lat, destination.lng]] : [];
+  const line = routePoints.length > 1
+    ? routePoints
+    : origin && destination
+      ? [[origin.lat, origin.lng], [destination.lat, destination.lng]]
+      : [];
 
   return (
     <MapContainer center={[center.lat, center.lng]} zoom={13} className="map">
@@ -62,16 +67,19 @@ export default function MapPicker({
 
       {origin && <Marker position={[origin.lat, origin.lng]}><Popup>Origen</Popup></Marker>}
       {destination && <Marker position={[destination.lat, destination.lng]}><Popup>Destino</Popup></Marker>}
-      {line.length > 0 && <Polyline positions={line} />}
+      {line.length > 1 && <Polyline positions={line} />}
 
       {otherLocation && (
         <CircleMarker center={[otherLocation.lat, otherLocation.lng]} radius={10}>
-          <Popup>La otra parte del viaje</Popup>
+          <Popup>Ubicación en tiempo real</Popup>
         </CircleMarker>
       )}
       {nearbyDrivers.map((driver) => (
         <CircleMarker key={driver.id} center={[driver.lat, driver.lng]} radius={7}>
-          <Popup>{driver.name} · {driver.vehicle || "Vehículo"} · {driver.distance_km} km</Popup>
+          <Popup>
+            {driver.name} · {driver.vehicle || "Vehículo"} · {driver.distance_km} km
+            {driver.is_verified ? " · Verificado" : ""}
+          </Popup>
         </CircleMarker>
       ))}
     </MapContainer>

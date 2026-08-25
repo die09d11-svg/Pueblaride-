@@ -1,3 +1,5 @@
+import json
+
 from .models import Ride, User
 
 
@@ -23,12 +25,20 @@ def driver_summary(user: User | None):
         {
             "vehicle": f"{profile.vehicle_make} {profile.vehicle_model} {profile.vehicle_color}" if profile else None,
             "plate": profile.plate if profile else None,
+            "is_verified": profile.is_verified if profile else None,
+            "rating": profile.rating if profile else None,
         }
     )
     return base
 
 
 def ride_to_dict(ride: Ride):
+    try:
+        points = json.loads(ride.route_geometry) if ride.route_geometry else []
+    except (TypeError, json.JSONDecodeError):
+        points = []
+    if not points:
+        points = [[ride.origin_lat, ride.origin_lng], [ride.destination_lat, ride.destination_lng]]
     return {
         "id": ride.id,
         "status": ride.status,
@@ -39,12 +49,20 @@ def ride_to_dict(ride: Ride):
         "destination_lng": ride.destination_lng,
         "destination_address": ride.destination_address,
         "distance_km": ride.distance_km,
+        "estimated_minutes": ride.estimated_minutes,
         "estimated_fare": ride.estimated_fare,
         "final_fare": ride.final_fare,
+        "origin_zone": ride.origin_zone,
+        "destination_zone": ride.destination_zone,
+        "fare_type": ride.fare_type,
+        "routing_source": ride.routing_source,
+        "route_points": points,
+        "assigned_by": ride.assigned_by,
         "created_at": ride.created_at,
         "accepted_at": ride.accepted_at,
         "started_at": ride.started_at,
         "completed_at": ride.completed_at,
+        "cancelled_at": ride.cancelled_at,
         "client": person_summary(ride.client),
         "driver": driver_summary(ride.driver),
     }

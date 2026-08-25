@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
+import useRealtime from "../useRealtime";
 import MapPicker from "./MapPicker";
+import RideHistory from "./RideHistory";
 
 const fallback = { lat: 19.0520, lng: -98.2130 };
 
@@ -8,18 +10,23 @@ export default function DriverDashboard({ user, onUserChange }) {
   const [location, setLocation] = useState(null);
   const [currentRide, setCurrentRide] = useState(null);
   const [available, setAvailable] = useState([]);
+  const [history, setHistory] = useState([]);
+  const [view, setView] = useState("ride");
   const [error, setError] = useState("");
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     try {
-      const current = await api("/rides/current");
+      const [current, rides] = await Promise.all([api("/rides/current"), api("/rides/history")]);
       setCurrentRide(current);
+      setHistory(rides);
       if (!current && user.is_online) setAvailable(await api("/rides/available"));
       else setAvailable([]);
     } catch (e) {
       setError(e.message);
     }
-  }
+  }, [user.is_online]);
+
+  useRealtime(() => refresh());
 
   async function sendLocation(point) {
     setLocation(point);
@@ -28,29 +35,30 @@ export default function DriverDashboard({ user, onUserChange }) {
     } catch (_) {}
   }
 
-  function locate() {
-    if (!navigator.geolocation) return sendLocation(fallback);
-    navigator.geolocation.getCurrentPosition(
+  useEffect(() => {
+    if (!navigator.geolocation) {
+      sendLocation(fallback);
+      return undefined;
+    }
+    const watch = navigator.geolocation.watchPosition(
       (pos) => sendLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-      () => sendLocation(fallback),
-      { enableHighAccuracy: true, timeout: 8000 }
+      () => setLocation((current) => current || fallback),
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
     );
-  }
+    return () => navigator.geolocation.clearWatch(watch);
+  }, []);
 
   useEffect(() => {
-    locate();
     refresh();
-    const timer = setInterval(() => {
-      locate();
-      refresh();
-    }, 3000);
+    const timer = setInterval(refresh, 12000);
     return () => clearInterval(timer);
-  }, [user.is_online]);
+  }, [refresh]);
 
   async function toggleOnline() {
     try {
       await api("/driver/online", { method: "PUT", body: JSON.stringify({ is_online: !user.is_online }) });
       onUserChange({ ...user, is_online: !user.is_online });
+      setTimeout(refresh, 200);
     } catch (e) {
       setError(e.message);
     }
@@ -81,6 +89,7 @@ export default function DriverDashboard({ user, onUserChange }) {
           destination={mapDestination}
           currentLocation={location}
           otherLocation={clientLocation}
+          routePoints={currentRide?.route_points || []}
           pickMode={null}
           onPick={() => {}}
         />
@@ -92,24 +101,32 @@ export default function DriverDashboard({ user, onUserChange }) {
         <div className="vehicle-box">
           <strong>{user.driver_profile?.vehicle_make} {user.driver_profile?.vehicle_model}</strong>
           <span>{user.driver_profile?.vehicle_color} · {user.driver_profile?.plate}</span>
+          <span>{user.driver_profile?.is_verified ? "Chofer verificado ✓" : "Verificación administrativa pendiente"}</span>
+          <span>Calificación: {user.driver_profile?.rating?.toFixed?.(1) || "5.0"}</span>
         </div>
 
         <button className={user.is_online ? "online-button online" : "online-button"} onClick={toggleOnline}>
           {user.is_online ? "En línea · dejar de recibir viajes" : "Desconectado · ponerme en línea"}
         </button>
 
-        {currentRide ? (
+        <div className="segmented compact-tabs">
+          <button className={view === "ride" ? "active" : ""} onClick={() => setView("ride")}>Operación</button>
+          <button className={view === "history" ? "active" : ""} onClick={() => setView("history")}>Historial</button>
+        </div>
+
+        {view === "history" ? <RideHistory rides={history} role="DRIVER" /> : currentRide ? (
           <ActiveDriverRide ride={currentRide} action={action} />
         ) : (
           <>
-            <h3>Solicitudes disponibles</h3>
-            {!user.is_online && <p className="muted">Ponte en línea para recibir solicitudes.</p>}
-            {user.is_online && available.length === 0 && <p className="muted">No hay viajes pendientes por ahora.</p>}
+            <h3>Solicitudes sin asignar</h3>
+            {!user.is_online && <p className="muted">Ponte en línea para recibir asignaciones automáticas.</p>}
+            {user.is_online && available.length === 0 && <p className="muted">No hay viajes pendientes. El sistema te asignará automáticamente el más cercano cuando aparezca.</p>}
             <div className="ride-list">
               {available.map((ride) => (
                 <article key={ride.id} className="ride-request">
                   <div>
                     <strong>{ride.client.name}</strong>
+                    <span>{ride.origin_zone} → {ride.destination_zone}</span>
                     <span>{ride.distance_km} km · ${ride.estimated_fare.toFixed(2)} MXN</span>
                   </div>
                   <button className="primary" onClick={() => action(ride.id, "accept")}>Aceptar</button>
@@ -133,7 +150,10 @@ function ActiveDriverRide({ ride, action }) {
       <div className="driver-info">
         <strong>Cliente: {ride.client.name}</strong>
         <span>{ride.client.phone}</span>
-        <span>{ride.distance_km} km · ${ride.estimated_fare.toFixed(2)} MXN</span>
+        <span>{ride.origin_zone} → {ride.destination_zone}</span>
+        <span>{ride.distance_km} km · {ride.estimated_minutes} min</span>
+        <span>${ride.estimated_fare.toFixed(2)} MXN · {ride.fare_type}</span>
+        <span>Asignación: {ride.assigned_by === "AUTO" ? "automática" : "manual"}</span>
       </div>
       {ride.status === "ACCEPTED" && <button className="primary" onClick={() => action(ride.id, "start")}>Iniciar viaje</button>}
       {ride.status === "IN_PROGRESS" && <button className="primary" onClick={() => action(ride.id, "complete")}>Finalizar viaje</button>}

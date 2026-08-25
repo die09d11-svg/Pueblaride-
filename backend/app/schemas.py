@@ -1,5 +1,4 @@
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -38,6 +37,8 @@ class DriverProfileOut(BaseModel):
     vehicle_year: int
     plate: str
     license_number: str
+    is_verified: bool
+    rating: float
 
 
 class UserOut(BaseModel):
@@ -77,6 +78,11 @@ class RideEstimateResponse(BaseModel):
     distance_km: float
     estimated_fare: float
     estimated_minutes: int
+    origin_zone: str
+    destination_zone: str
+    fare_type: str
+    routing_source: str
+    route_points: list[list[float]]
 
 
 class RideCreate(RideEstimateRequest):
@@ -95,6 +101,8 @@ class PersonSummary(BaseModel):
 class DriverSummary(PersonSummary):
     vehicle: str | None = None
     plate: str | None = None
+    is_verified: bool | None = None
+    rating: float | None = None
 
 
 class RideOut(BaseModel):
@@ -107,12 +115,20 @@ class RideOut(BaseModel):
     destination_lng: float
     destination_address: str
     distance_km: float
+    estimated_minutes: int
     estimated_fare: float
     final_fare: float | None
+    origin_zone: str
+    destination_zone: str
+    fare_type: str
+    routing_source: str
+    route_points: list[list[float]]
+    assigned_by: str | None
     created_at: datetime
     accepted_at: datetime | None
     started_at: datetime | None
     completed_at: datetime | None
+    cancelled_at: datetime | None
     client: PersonSummary
     driver: DriverSummary | None
 
@@ -124,10 +140,59 @@ class NearbyDriver(BaseModel):
     lng: float
     distance_km: float
     vehicle: str | None = None
+    is_verified: bool = False
+    rating: float = 5.0
 
 
 class MessageResponse(BaseModel):
     message: str
 
 
-RoleLiteral = Literal["CLIENT", "DRIVER"]
+class AdminSummary(BaseModel):
+    users: int
+    clients: int
+    drivers: int
+    drivers_online: int
+    verified_drivers: int
+    rides_total: int
+    rides_active: int
+    rides_completed: int
+    gross_bookings_mxn: float
+
+
+class AdminUserRow(BaseModel):
+    id: int
+    name: str
+    email: EmailStr
+    phone: str
+    role: UserRole
+    is_online: bool
+    created_at: datetime
+    driver_verified: bool | None = None
+    plate: str | None = None
+
+
+class VerifyDriverRequest(BaseModel):
+    is_verified: bool
+
+class ServiceAreaOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name: str
+    center_lat: float
+    center_lng: float
+    radius_km: float
+    base_fare: float
+    per_km: float
+    minimum_fare: float
+    intercity_surcharge: float
+    active: bool
+
+
+class ServiceAreaUpdate(BaseModel):
+    radius_km: float = Field(gt=0, le=200)
+    base_fare: float = Field(ge=0, le=1000)
+    per_km: float = Field(ge=0, le=200)
+    minimum_fare: float = Field(ge=0, le=5000)
+    intercity_surcharge: float = Field(ge=0, le=5000)
+    active: bool

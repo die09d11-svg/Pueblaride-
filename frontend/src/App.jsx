@@ -3,6 +3,7 @@ import { api, getToken, setToken } from "./api";
 import AuthScreen from "./components/AuthScreen";
 import ClientDashboard from "./components/ClientDashboard";
 import DriverDashboard from "./components/DriverDashboard";
+import AdminDashboard from "./components/AdminDashboard";
 import "./styles.css";
 
 export default function App() {
@@ -25,18 +26,17 @@ export default function App() {
   if (loading) return <div className="loading">Cargando Puebla Ride…</div>;
   if (!user) return <AuthScreen onAuthenticated={setUser} />;
 
+  const roleLabel = user.role === "CLIENT" ? "Cliente" : user.role === "DRIVER" ? "Chofer" : "Administración";
+
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div>
-          <strong>Puebla Ride</strong>
-          <span>{user.role === "CLIENT" ? "Cliente" : "Chofer"}</span>
-        </div>
+        <div><strong>Puebla Ride</strong><span>{roleLabel}</span></div>
         <button className="ghost" onClick={logout}>Cerrar sesión</button>
       </header>
-      {user.role === "CLIENT"
-        ? <ClientDashboard user={user} />
-        : <DriverDashboard user={user} onUserChange={setUser} />}
+      {user.role === "CLIENT" && <ClientDashboard user={user} />}
+      {user.role === "DRIVER" && <DriverDashboard user={user} onUserChange={setUser} />}
+      {user.role === "ADMIN" && <AdminDashboard user={user} />}
     </div>
   );
 }

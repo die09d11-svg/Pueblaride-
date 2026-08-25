@@ -1,12 +1,26 @@
-from app.services import estimate_ride, haversine_km
+from app.routing import fallback_route
+from app.security import create_access_token, decode_access_token, hash_password, verify_password
+from app.services import haversine_km
 
 
 def test_haversine_same_point():
     assert haversine_km(19.0414, -98.2063, 19.0414, -98.2063) == 0
 
 
-def test_estimate_is_positive():
-    distance, fare, minutes = estimate_ride(19.0414, -98.2063, 19.0641, -98.3035)
-    assert distance > 0
-    assert fare >= 45
-    assert minutes >= 2
+def test_fallback_route_is_positive():
+    route = fallback_route(19.0414, -98.2063, 19.0641, -98.3035)
+    assert route.distance_km > 0
+    assert route.duration_minutes >= 2
+    assert route.source == "fallback"
+    assert len(route.points) == 2
+
+
+def test_password_hashing():
+    hashed = hash_password("Demo1234")
+    assert verify_password("Demo1234", hashed)
+    assert not verify_password("Incorrecta", hashed)
+
+
+def test_jwt_round_trip():
+    token = create_access_token(42)
+    assert decode_access_token(token) == 42

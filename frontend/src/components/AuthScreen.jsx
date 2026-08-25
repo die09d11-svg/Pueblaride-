@@ -100,6 +100,7 @@ export default function AuthScreen({ onAuthenticated }) {
           <strong>Cuentas demo</strong>
           <span>Cliente: cliente@demo.mx / Demo1234</span>
           <span>Chofer: chofer@demo.mx / Demo1234</span>
+          <span>Admin: admin@demo.mx / Admin1234</span>
         </div>
       </section>
     </main>

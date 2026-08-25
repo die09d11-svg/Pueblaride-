@@ -1,8 +1,44 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import DriverProfile, User, UserLocation, UserRole
+from .models import DriverProfile, ServiceArea, User, UserLocation, UserRole
 from .security import hash_password
+
+
+SERVICE_AREAS = [
+    # Zonas operativas configurables; no representan límites municipales oficiales.
+    ("Puebla", 19.0478, -98.2072, 24.0, 28.0, 10.5, 45.0, 35.0),
+    ("Cholula", 19.0641, -98.3035, 12.0, 28.0, 10.5, 45.0, 35.0),
+    ("Atlixco", 18.9082, -98.4361, 18.0, 30.0, 10.8, 48.0, 40.0),
+    ("Tehuacán", 18.4642, -97.3974, 22.0, 30.0, 10.8, 48.0, 45.0),
+    ("Teziutlán", 19.8173, -97.3599, 18.0, 30.0, 11.0, 50.0, 45.0),
+    ("Huauchinango", 20.1738, -98.0549, 18.0, 30.0, 11.0, 50.0, 45.0),
+    ("Zacatlán", 19.9355, -97.9613, 18.0, 30.0, 11.0, 50.0, 45.0),
+    ("Izúcar de Matamoros", 18.6016, -98.4615, 18.0, 30.0, 10.8, 48.0, 40.0),
+    ("San Martín Texmelucan", 19.2843, -98.4389, 18.0, 30.0, 10.8, 48.0, 40.0),
+    ("Acatlán de Osorio", 18.2022, -98.0486, 18.0, 32.0, 11.2, 52.0, 45.0),
+    ("Tepexi de Rodríguez", 18.5279, -97.9296, 18.0, 32.0, 11.2, 52.0, 45.0),
+]
+
+
+def seed_reference_data(db: Session) -> None:
+    if db.scalar(select(ServiceArea.id).limit(1)) is None:
+        db.add_all(
+            [
+                ServiceArea(
+                    name=name,
+                    center_lat=lat,
+                    center_lng=lng,
+                    radius_km=radius,
+                    base_fare=base,
+                    per_km=per_km,
+                    minimum_fare=minimum,
+                    intercity_surcharge=surcharge,
+                )
+                for name, lat, lng, radius, base, per_km, minimum, surcharge in SERVICE_AREAS
+            ]
+        )
+        db.commit()
 
 
 def seed_demo_data(db: Session) -> None:
@@ -24,7 +60,22 @@ def seed_demo_data(db: Session) -> None:
         role=UserRole.DRIVER,
         is_online=True,
     )
-    db.add_all([client, driver])
+    driver2 = User(
+        name="Chofer Provincia",
+        email="chofer2@demo.mx",
+        phone="2221000003",
+        password_hash=hash_password("Demo1234"),
+        role=UserRole.DRIVER,
+        is_online=True,
+    )
+    admin = User(
+        name="Administrador Demo",
+        email="admin@demo.mx",
+        phone="2221000004",
+        password_hash=hash_password("Admin1234"),
+        role=UserRole.ADMIN,
+    )
+    db.add_all([client, driver, driver2, admin])
     db.flush()
 
     driver.driver_profile = DriverProfile(
@@ -35,7 +86,21 @@ def seed_demo_data(db: Session) -> None:
         vehicle_year=2022,
         plate="PUE-DEMO-1",
         license_number="LIC-DEMO-001",
+        is_verified=True,
+        rating=4.9,
+    )
+    driver2.driver_profile = DriverProfile(
+        user_id=driver2.id,
+        vehicle_make="Chevrolet",
+        vehicle_model="Aveo",
+        vehicle_color="Gris",
+        vehicle_year=2021,
+        plate="PUE-DEMO-2",
+        license_number="LIC-DEMO-002",
+        is_verified=True,
+        rating=4.8,
     )
     client.location = UserLocation(user_id=client.id, lat=19.0414, lng=-98.2063)
     driver.location = UserLocation(user_id=driver.id, lat=19.0520, lng=-98.2130)
+    driver2.location = UserLocation(user_id=driver2.id, lat=19.0810, lng=-98.2700)
     db.commit()

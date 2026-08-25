@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
+import useRealtime from "../useRealtime";
 import MapPicker from "./MapPicker";
+import RideHistory from "./RideHistory";
 
-const defaultOrigin = { lat: 19.0414, lng: -98.2063 };
+const fallback = { lat: 19.0414, lng: -98.2063 };
 
 export default function ClientDashboard({ user }) {
   const [origin, setOrigin] = useState(null);
@@ -11,19 +13,22 @@ export default function ClientDashboard({ user }) {
   const [estimate, setEstimate] = useState(null);
   const [currentRide, setCurrentRide] = useState(null);
   const [drivers, setDrivers] = useState([]);
+  const [history, setHistory] = useState([]);
+  const [view, setView] = useState("ride");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  const active = Boolean(currentRide);
-
-  async function refreshRide() {
+  const refresh = useCallback(async () => {
     try {
-      const ride = await api("/rides/current");
-      setCurrentRide(ride);
+      const [current, rides] = await Promise.all([api("/rides/current"), api("/rides/history")]);
+      setCurrentRide(current);
+      setHistory(rides);
     } catch (e) {
       setError(e.message);
     }
-  }
+  }, []);
+
+  useRealtime(() => refresh());
 
   async function updateLocation(point) {
     setOrigin(point);
@@ -33,52 +38,56 @@ export default function ClientDashboard({ user }) {
   }
 
   function useMyLocation() {
-    setError("");
-    if (!navigator.geolocation) {
-      updateLocation(defaultOrigin);
-      setMessage("Tu navegador no ofrece GPS; se usó el centro de Puebla como origen.");
-      return;
-    }
+    if (!navigator.geolocation) return updateLocation(fallback);
     navigator.geolocation.getCurrentPosition(
       (pos) => updateLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-      () => {
-        updateLocation(defaultOrigin);
-        setMessage("No se pudo obtener tu GPS; se usó el centro de Puebla como origen.");
-      },
+      () => updateLocation(fallback),
       { enableHighAccuracy: true, timeout: 8000 }
     );
   }
 
   useEffect(() => {
     useMyLocation();
-    refreshRide();
-    const timer = setInterval(refreshRide, 3000);
-    return () => clearInterval(timer);
-  }, []);
+    refresh();
+  }, [refresh]);
 
   useEffect(() => {
-    if (!origin) return;
+    if (!currentRide || !navigator.geolocation) return undefined;
+    const watch = navigator.geolocation.watchPosition(
+      (pos) => api("/location", {
+        method: "PUT",
+        body: JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      }).catch(() => {}),
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 4000, timeout: 10000 }
+    );
+    return () => navigator.geolocation.clearWatch(watch);
+  }, [currentRide?.id]);
+
+  useEffect(() => {
+    if (!origin || currentRide) return;
     api(`/drivers/nearby?lat=${origin.lat}&lng=${origin.lng}&radius_km=40`).then(setDrivers).catch(() => setDrivers([]));
   }, [origin, currentRide]);
 
   useEffect(() => {
-    if (!origin || !destination) {
-      setEstimate(null);
-      return;
-    }
-    api("/rides/estimate", {
-      method: "POST",
-      body: JSON.stringify({
-        origin_lat: origin.lat,
-        origin_lng: origin.lng,
-        destination_lat: destination.lat,
-        destination_lng: destination.lng,
-      }),
-    }).then(setEstimate).catch((e) => setError(e.message));
-  }, [origin, destination]);
+    setEstimate(null);
+    if (!origin || !destination || currentRide) return;
+    const timer = setTimeout(() => {
+      api("/rides/estimate", {
+        method: "POST",
+        body: JSON.stringify({
+          origin_lat: origin.lat,
+          origin_lng: origin.lng,
+          destination_lat: destination.lat,
+          destination_lng: destination.lng,
+        }),
+      }).then(setEstimate).catch((e) => setError(e.message));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [origin, destination, currentRide]);
 
   function pick(mode, point) {
-    if (active) return;
+    if (currentRide) return;
     if (mode === "origin") updateLocation(point);
     if (mode === "destination") setDestination(point);
   }
@@ -99,7 +108,8 @@ export default function ClientDashboard({ user }) {
         }),
       });
       setCurrentRide(ride);
-      setMessage("Viaje solicitado. Los choferes en línea ya pueden verlo.");
+      setMessage(ride.driver ? "Chofer asignado automáticamente." : "Solicitud creada; esperando un chofer disponible.");
+      refresh();
     } catch (e) {
       setError(e.message);
     }
@@ -111,6 +121,7 @@ export default function ClientDashboard({ user }) {
       await api(`/rides/${currentRide.id}/cancel`, { method: "POST" });
       setCurrentRide(null);
       setMessage("Viaje cancelado.");
+      refresh();
     } catch (e) {
       setError(e.message);
     }
@@ -123,6 +134,7 @@ export default function ClientDashboard({ user }) {
 
   const mapOrigin = currentRide ? { lat: currentRide.origin_lat, lng: currentRide.origin_lng } : origin;
   const mapDestination = currentRide ? { lat: currentRide.destination_lat, lng: currentRide.destination_lng } : destination;
+  const routePoints = currentRide?.route_points || estimate?.route_points || [];
 
   return (
     <div className="dashboard-grid">
@@ -132,8 +144,9 @@ export default function ClientDashboard({ user }) {
           destination={mapDestination}
           currentLocation={origin}
           otherLocation={otherLocation}
-          nearbyDrivers={active ? [] : drivers}
-          pickMode={active ? null : pickMode}
+          nearbyDrivers={currentRide ? [] : drivers}
+          routePoints={routePoints}
+          pickMode={currentRide ? null : pickMode}
           onPick={pick}
         />
       </section>
@@ -141,8 +154,14 @@ export default function ClientDashboard({ user }) {
       <section className="panel sidebar">
         <span className="eyebrow">Cliente</span>
         <h2>Hola, {user.name}</h2>
+        <div className="segmented compact-tabs">
+          <button className={view === "ride" ? "active" : ""} onClick={() => setView("ride")}>Viaje</button>
+          <button className={view === "history" ? "active" : ""} onClick={() => setView("history")}>Historial</button>
+        </div>
 
-        {!active ? (
+        {view === "history" ? <RideHistory rides={history} role="CLIENT" /> : currentRide ? (
+          <RideStatus ride={currentRide} onCancel={cancelRide} />
+        ) : (
           <>
             <div className="segmented">
               <button className={pickMode === "origin" ? "active" : ""} onClick={() => setPickMode("origin")}>Elegir origen</button>
@@ -157,16 +176,16 @@ export default function ClientDashboard({ user }) {
 
             {estimate && (
               <div className="fare-card">
-                <span>Estimación</span>
+                <span>{estimate.fare_type === "INTERMUNICIPAL" ? "Tarifa intermunicipal" : "Tarifa local"}</span>
                 <strong>${estimate.estimated_fare.toFixed(2)} MXN</strong>
                 <small>{estimate.distance_km} km · aprox. {estimate.estimated_minutes} min</small>
+                <small>{estimate.origin_zone} → {estimate.destination_zone}</small>
+                <small>Ruta: {estimate.routing_source === "osrm" ? "vial real" : "aproximación de respaldo"}</small>
               </div>
             )}
-            <button className="primary" disabled={!origin || !destination} onClick={requestRide}>Solicitar viaje</button>
-            <div className="muted">Choferes visibles en un radio de 40 km: {drivers.length}</div>
+            <button className="primary" disabled={!origin || !destination || !estimate} onClick={requestRide}>Solicitar viaje</button>
+            <div className="muted">Choferes libres visibles a 40 km: {drivers.length}</div>
           </>
-        ) : (
-          <RideStatus ride={currentRide} onCancel={cancelRide} />
         )}
 
         {message && <div className="success">{message}</div>}
@@ -186,15 +205,18 @@ function RideStatus({ ride, onCancel }) {
     <div className="ride-card">
       <div className="status-pill">{labels[ride.status] || ride.status}</div>
       <h3>Viaje #{ride.id}</h3>
-      <p>{ride.distance_km} km · ${ride.estimated_fare.toFixed(2)} MXN</p>
+      <p>{ride.distance_km} km · {ride.estimated_minutes} min · ${ride.estimated_fare.toFixed(2)} MXN</p>
+      <p className="muted">{ride.origin_zone} → {ride.destination_zone} · {ride.fare_type}</p>
       {ride.driver ? (
         <div className="driver-info">
-          <strong>{ride.driver.name}</strong>
+          <strong>{ride.driver.name} {ride.driver.is_verified ? "✓" : ""}</strong>
           <span>{ride.driver.vehicle}</span>
           <span>Placa: {ride.driver.plate}</span>
+          <span>Calificación: {ride.driver.rating?.toFixed?.(1) || "—"}</span>
           <span>Tel: {ride.driver.phone}</span>
+          <span>Asignación: {ride.assigned_by === "AUTO" ? "automática" : "manual"}</span>
         </div>
-      ) : <p className="muted">Esperando que un chofer acepte la solicitud…</p>}
+      ) : <p className="muted">No hay chofer libre dentro del radio automático; la solicitud queda visible para choferes conectados.</p>}
       {ride.status !== "IN_PROGRESS" && <button className="danger" onClick={onCancel}>Cancelar viaje</button>}
     </div>
   );

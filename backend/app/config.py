@@ -9,6 +9,12 @@ class Settings(BaseSettings):
     demo_data: bool = True
     cors_origins: str = "http://localhost,http://localhost:5173,http://127.0.0.1"
 
+    routing_url: str = "https://router.project-osrm.org"
+    routing_timeout_seconds: float = 5.0
+    auto_assign_radius_km: float = 35.0
+    intercity_per_km_mxn: float = 12.5
+    intercity_minimum_fare_mxn: float = 90.0
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property

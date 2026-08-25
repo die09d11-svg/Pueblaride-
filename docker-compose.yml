@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-puebla_ride}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-puebla_ride_local_password}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data_v2:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-puebla_ride} -d ${POSTGRES_DB:-puebla_ride}"]
       interval: 5s
@@ -21,6 +21,11 @@ services:
       SECRET_KEY: ${SECRET_KEY:-dev-secret-change-before-production}
       DEMO_DATA: ${DEMO_DATA:-true}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost,http://127.0.0.1}
+      ROUTING_URL: ${ROUTING_URL:-https://router.project-osrm.org}
+      ROUTING_TIMEOUT_SECONDS: ${ROUTING_TIMEOUT_SECONDS:-5}
+      AUTO_ASSIGN_RADIUS_KM: ${AUTO_ASSIGN_RADIUS_KM:-35}
+      INTERCITY_PER_KM_MXN: ${INTERCITY_PER_KM_MXN:-12.5}
+      INTERCITY_MINIMUM_FARE_MXN: ${INTERCITY_MINIMUM_FARE_MXN:-90}
     depends_on:
       postgres:
         condition: service_healthy
@@ -41,4 +46,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  postgres_data:
+  postgres_data_v2:
