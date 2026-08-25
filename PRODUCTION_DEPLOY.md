@@ -1,4 +1,4 @@
-# Despliegue de Puebla Ride v3 en un servidor Linux
+# Despliegue de Puebla Ride v3.5 en un servidor Linux
 
 ## Arquitectura recomendada para el primer piloto
 
@@ -87,3 +87,37 @@ No añadas Kubernetes de inicio. Primero mide CPU, memoria, latencia, conexiones
 3. usa almacenamiento externo compartido para documentos;
 4. migra PostgreSQL/PostGIS a servicio administrado o HA;
 5. coloca balanceo delante de las réplicas.
+
+
+## Notificaciones Web Push
+
+Antes de abrir el piloto al público, genera VAPID una sola vez y conserva la clave privada fuera de Git:
+
+```bash
+docker compose --env-file .env.prod -f docker-compose.prod.yml build backend
+docker compose --env-file .env.prod -f docker-compose.prod.yml run --rm --user root backend python -m app.vapid_keys
+```
+
+Copia a `.env.prod` la clave pública mostrada y configura:
+
+```env
+VAPID_PRIVATE_KEY=/app/secrets/vapid_private.pem
+VAPID_PUBLIC_KEY=...
+VAPID_SUBJECT=mailto:admin@tudominio.mx
+DRIVER_ARRIVAL_RADIUS_M=70
+DRIVER_ARRIVAL_MAX_ACCURACY_M=120
+```
+
+El directorio `secrets/` está excluido de Git. Haz una copia segura de la clave privada: si la pierdes o la rotas, los dispositivos deberán volver a suscribirse.
+
+## Actualizar una instalación v3 existente
+
+No borres el volumen de PostgreSQL. Desde el directorio actualizado:
+
+```bash
+docker compose down
+docker compose up --build -d
+docker compose ps
+```
+
+El backend reintenta la conexión durante la inicialización de PostGIS y aplica las migraciones ligeras de v3 → v3.5 al arrancar. **No uses `docker compose down -v`** durante la actualización, porque `-v` elimina los volúmenes de datos.

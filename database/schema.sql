@@ -1,8 +1,8 @@
--- Puebla Ride v3: esquema de referencia PostgreSQL.
+-- Puebla Ride v3.5: esquema de referencia PostgreSQL.
 -- En una base nueva SQLAlchemy crea las tablas automáticamente al iniciar la API.
 CREATE EXTENSION IF NOT EXISTS postgis;
 CREATE TYPE user_role AS ENUM ('CLIENT', 'DRIVER', 'ADMIN');
-CREATE TYPE ride_status AS ENUM ('SCHEDULED', 'REQUESTED', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED');
+CREATE TYPE ride_status AS ENUM ('SCHEDULED', 'REQUESTED', 'ACCEPTED', 'DRIVER_ARRIVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED');
 CREATE TYPE payment_method AS ENUM ('CASH', 'TRANSFER', 'CARD');
 CREATE TYPE payment_status AS ENUM ('PENDING', 'PAID', 'FAILED', 'REFUNDED');
 CREATE TYPE document_status AS ENUM ('PENDING', 'VERIFIED', 'REJECTED');
@@ -91,6 +91,7 @@ CREATE TABLE rides (
     share_token VARCHAR(64) UNIQUE,
     created_at TIMESTAMP NOT NULL DEFAULT NOW(),
     accepted_at TIMESTAMP,
+    arrived_at TIMESTAMP,
     started_at TIMESTAMP,
     completed_at TIMESTAMP,
     cancelled_at TIMESTAMP
@@ -181,6 +182,30 @@ CREATE TABLE payment_records (
     paid_at TIMESTAMP
 );
 
+CREATE TABLE notifications (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    ride_id INTEGER REFERENCES rides(id) ON DELETE CASCADE,
+    notification_type VARCHAR(60) NOT NULL,
+    title VARCHAR(140) NOT NULL,
+    body VARCHAR(500) NOT NULL,
+    data_json TEXT,
+    read_at TIMESTAMP,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE push_subscriptions (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    endpoint TEXT UNIQUE NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    expiration_time DOUBLE PRECISION,
+    user_agent VARCHAR(255),
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX ix_users_email ON users(email);
 CREATE INDEX ix_rides_client_id ON rides(client_id);
 CREATE INDEX ix_rides_driver_id ON rides(driver_id);
@@ -191,7 +216,10 @@ CREATE INDEX ix_ride_events_ride_id ON ride_events(ride_id);
 CREATE INDEX ix_emergency_events_ride_id ON emergency_events(ride_id);
 CREATE INDEX ix_chat_messages_ride_id ON chat_messages(ride_id);
 CREATE INDEX ix_driver_documents_driver_id ON driver_documents(driver_id);
+CREATE INDEX ix_notifications_user_id ON notifications(user_id);
+CREATE INDEX ix_notifications_created_at ON notifications(created_at);
+CREATE INDEX ix_push_subscriptions_user_id ON push_subscriptions(user_id);
 CREATE UNIQUE INDEX uq_active_driver_ride ON rides(driver_id)
-    WHERE driver_id IS NOT NULL AND status IN ('ACCEPTED','IN_PROGRESS');
+    WHERE driver_id IS NOT NULL AND status IN ('ACCEPTED','DRIVER_ARRIVED','IN_PROGRESS');
 CREATE UNIQUE INDEX uq_active_client_ride ON rides(client_id)
-    WHERE status IN ('REQUESTED','ACCEPTED','IN_PROGRESS');
+    WHERE status IN ('REQUESTED','ACCEPTED','DRIVER_ARRIVED','IN_PROGRESS');

@@ -69,6 +69,7 @@ def ride_to_dict(ride: Ride):
         "share_token": ride.share_token,
         "created_at": ride.created_at,
         "accepted_at": ride.accepted_at,
+        "arrived_at": ride.arrived_at,
         "started_at": ride.started_at,
         "completed_at": ride.completed_at,
         "cancelled_at": ride.cancelled_at,

@@ -5,6 +5,7 @@ import ClientDashboard from "./components/ClientDashboard";
 import DriverDashboard from "./components/DriverDashboard";
 import AdminDashboard from "./components/AdminDashboard";
 import ShareRide from "./components/ShareRide";
+import NotificationCenter from "./components/NotificationCenter";
 import "./styles.css";
 
 export default function App() {
@@ -37,8 +38,8 @@ function AuthenticatedApp() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div><strong>Puebla Ride</strong><span>{roleLabel}</span></div>
-        <button className="ghost" onClick={logout}>Cerrar sesión</button>
+        <div className="brand-line"><strong>Puebla Ride</strong><span>{roleLabel}</span></div>
+        <div className="topbar-actions"><NotificationCenter /><button className="ghost" onClick={logout}>Cerrar sesión</button></div>
       </header>
       {user.role === "CLIENT" && <ClientDashboard user={user} />}
       {user.role === "DRIVER" && <DriverDashboard user={user} onUserChange={setUser} />}

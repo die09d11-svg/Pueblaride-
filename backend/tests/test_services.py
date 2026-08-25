@@ -1,6 +1,6 @@
 from app.routing import fallback_route
 from app.security import create_access_token, decode_access_token, hash_password, verify_password
-from app.services import haversine_km
+from app.services import haversine_km, should_mark_driver_arrived
 
 
 def test_haversine_same_point():
@@ -24,3 +24,10 @@ def test_password_hashing():
 def test_jwt_round_trip():
     token = create_access_token(42)
     assert decode_access_token(token) == 42
+
+
+def test_driver_arrival_geofence():
+    assert should_mark_driver_arrived(35, 12, 70, 120)
+    assert should_mark_driver_arrived(35, None, 70, 120)
+    assert not should_mark_driver_arrived(95, 12, 70, 120)
+    assert not should_mark_driver_arrived(35, 300, 70, 120)

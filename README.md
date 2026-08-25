@@ -1,10 +1,31 @@
-# Puebla Ride v3
+# Puebla Ride v3.5
 
 Aplicación full-stack tipo Uber/DiDi enfocada en Puebla capital, municipios y recorridos intermunicipales. Esta etapa convierte el prototipo web en una **PWA instalable** y añade funciones operativas necesarias para una prueba de campo controlada: direcciones, viajes programados, pagos manuales, comisión, seguridad, chat, calificaciones, expediente documental y despliegue HTTPS.
 
 > **Alcance real:** es una plataforma funcional para desarrollo, demostración y piloto controlado. Antes de transportar pasajeros de forma comercial deben resolverse regulación, seguros, privacidad, contratos, soporte 24/7, pagos reales, infraestructura con SLA y revisión profesional de seguridad.
 
-## Novedades de v3
+## Novedades de v3.5
+
+### Llegada automática y navegación
+- Nuevo estado `DRIVER_ARRIVED`.
+- El GPS del chofer activa automáticamente la llegada al entrar en una geocerca configurable (70 m por defecto).
+- Se rechaza la activación automática si la precisión GPS reportada es peor al umbral configurable (120 m por defecto).
+- Botón manual **Llegué** como respaldo.
+- El viaje no puede iniciarse hasta registrar la llegada.
+- Botones para abrir la ubicación/navegación en Google Maps, Waze y OpenStreetMap.
+
+### Centro de notificaciones
+- Historial persistente en PostgreSQL.
+- Contador de no leídas y marcado individual/global.
+- Eventos para asignación, llegada, inicio, finalización, cancelación, chat, SOS, documentos y pagos.
+- Notificación del dispositivo mientras la PWA está conectada.
+- Web Push real preparado mediante VAPID; queda desactivado hasta configurar las claves del servidor.
+
+### Arranque más robusto
+- FastAPI reintenta la inicialización de PostgreSQL/PostGIS para sobrevivir al reinicio interno que puede ocurrir durante la primera creación del contenedor.
+- Migración automática desde una base v3 existente: añade `DRIVER_ARRIVED`, `arrived_at` y las nuevas tablas de notificaciones sin requerir borrar el volumen.
+
+## Funciones heredadas de v3
 
 ### Aplicación instalable
 - PWA con `manifest.webmanifest` y Service Worker.
@@ -301,25 +322,18 @@ PAYMENTS_MODE=manual
 CARD_PAYMENTS_ENABLED=false
 ```
 
-## Persistencia v3
+## Persistencia v3.5
 
-V3 utiliza volúmenes nuevos:
+V3.5 conserva los volúmenes de v3:
 
 ```text
 postgres_data_v3
 driver_uploads_v3
 ```
 
-Esto evita que un esquema v2 impida crear las nuevas columnas mediante `create_all`.
+La actualización v3 → v3.5 aplica una migración ligera al arrancar. Para conservar usuarios, viajes y expedientes **no uses `docker compose down -v`**. Un borrado con `-v` sólo debe hacerse si deliberadamente quieres reiniciar todos los datos de una instalación de pruebas.
 
-Reinicio completo de pruebas:
-
-```powershell
-docker compose down -v
-docker compose up --build -d
-```
-
-## Endpoints nuevos de etapa 3
+## Endpoints de etapa 3 / 3.5
 
 ```text
 GET    /api/geocode/search?q=...
@@ -341,6 +355,13 @@ PUT    /api/admin/documents/{id}
 GET    /api/admin/emergencies
 PUT    /api/admin/emergencies/{id}
 GET    /api/public/rides/share/{token}
+POST   /api/rides/{id}/arrive
+GET    /api/notifications
+GET    /api/notifications/config
+PUT    /api/notifications/{id}/read
+POST   /api/notifications/read-all
+POST   /api/notifications/push-subscription
+DELETE /api/notifications/push-subscription
 ```
 
 Los endpoints de v1/v2 permanecen disponibles.
@@ -348,7 +369,7 @@ Los endpoints de v1/v2 permanecen disponibles.
 ## Validaciones realizadas en esta entrega
 
 - compilación de sintaxis Python;
-- 4 pruebas unitarias existentes;
+- 5 pruebas unitarias, incluida la geocerca de llegada;
 - prueba integral con base temporal:
   - autenticación;
   - viaje programado;
@@ -363,6 +384,9 @@ Los endpoints de v1/v2 permanecen disponibles.
   - subida y revisión documental;
   - KPIs administrativos;
   - cancelación de viaje programado;
+  - llegada automática por GPS con filtro de precisión;
+  - persistencia/lectura de notificaciones y marcado como leído;
+  - transición `DRIVER_ARRIVED` → `IN_PROGRESS`;
 - sintaxis JSX/JavaScript comprobada con TypeScript `tsc`;
 - YAML y JSON validados;
 - WebSocket cliente/chofer validado con actualización GPS;
@@ -376,7 +400,7 @@ Prioridades restantes:
 
 1. proveedor real de pagos y conciliación;
 2. OSRM/Valhalla/geocoder con SLA o autohospedado;
-3. notificaciones push y recuperación de cuenta;
+3. recuperación de cuenta y endurecimiento del canal Push;
 4. almacenamiento privado de documentos en objeto/S3 compatible;
 5. backups externos y restauración probada;
 6. logs, métricas y alertas;
@@ -389,8 +413,47 @@ Prioridades restantes:
 
 ## Git
 
-La etapa 3 debe aparecer como un tercer commit sobre los dos anteriores. Consulta:
+La etapa 3.5 debe aparecer como un cuarto commit sobre los tres anteriores. Consulta:
 
 ```bash
 git log --oneline --decorate
+```
+
+
+## Activar Web Push
+
+El centro de notificaciones funciona sin claves VAPID mientras la PWA mantenga conexión WebSocket. Para recibir avisos Push con la aplicación cerrada/hibernada, genera un par VAPID desde el contenedor:
+
+```powershell
+docker compose build backend
+docker compose run --rm --user root backend python -m app.vapid_keys
+```
+
+El comando crea `secrets/vapid_private.pem` y `secrets/vapid_public.txt` y muestra tres variables. Copia los valores a un archivo `.env` (local) o `.env.prod` (servidor):
+
+```env
+VAPID_PRIVATE_KEY=/app/secrets/vapid_private.pem
+VAPID_PUBLIC_KEY=PEGA_AQUI_LA_CLAVE_PUBLICA
+VAPID_SUBJECT=mailto:admin@tudominio.mx
+```
+
+Después reconstruye/reinicia el backend. En producción Web Push requiere HTTPS, que ya está contemplado mediante Caddy.
+
+## Flujo de llegada
+
+```text
+ACCEPTED
+   │
+   │ GPS del chofer dentro de 70 m + precisión aceptable
+   │      o botón manual «Llegué»
+   ▼
+DRIVER_ARRIVED
+   │
+   ├─ guarda arrived_at
+   ├─ crea evento de auditoría
+   ├─ notifica al cliente
+   └─ habilita «Cliente a bordo · iniciar viaje»
+          │
+          ▼
+     IN_PROGRESS
 ```

@@ -17,6 +17,7 @@ class RideStatus(str, enum.Enum):
     SCHEDULED = "SCHEDULED"
     REQUESTED = "REQUESTED"
     ACCEPTED = "ACCEPTED"
+    DRIVER_ARRIVED = "DRIVER_ARRIVED"
     IN_PROGRESS = "IN_PROGRESS"
     COMPLETED = "COMPLETED"
     CANCELLED = "CANCELLED"
@@ -114,15 +115,15 @@ class Ride(Base):
             "uq_active_driver_ride",
             "driver_id",
             unique=True,
-            postgresql_where=text("driver_id IS NOT NULL AND status IN ('ACCEPTED','IN_PROGRESS')"),
-            sqlite_where=text("driver_id IS NOT NULL AND status IN ('ACCEPTED','IN_PROGRESS')"),
+            postgresql_where=text("driver_id IS NOT NULL AND status IN ('ACCEPTED','DRIVER_ARRIVED','IN_PROGRESS')"),
+            sqlite_where=text("driver_id IS NOT NULL AND status IN ('ACCEPTED','DRIVER_ARRIVED','IN_PROGRESS')"),
         ),
         Index(
             "uq_active_client_ride",
             "client_id",
             unique=True,
-            postgresql_where=text("status IN ('REQUESTED','ACCEPTED','IN_PROGRESS')"),
-            sqlite_where=text("status IN ('REQUESTED','ACCEPTED','IN_PROGRESS')"),
+            postgresql_where=text("status IN ('REQUESTED','ACCEPTED','DRIVER_ARRIVED','IN_PROGRESS')"),
+            sqlite_where=text("status IN ('REQUESTED','ACCEPTED','DRIVER_ARRIVED','IN_PROGRESS')"),
         ),
         Index("ix_rides_scheduled_for", "scheduled_for"),
     )
@@ -162,6 +163,7 @@ class Ride(Base):
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    arrived_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -275,3 +277,31 @@ class PaymentRecord(Base):
     provider_reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     paid_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    ride_id: Mapped[int | None] = mapped_column(ForeignKey("rides.id", ondelete="CASCADE"), nullable=True, index=True)
+    notification_type: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(140), nullable=False)
+    body: Mapped[str] = mapped_column(String(500), nullable=False)
+    data_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+
+class PushSubscription(Base):
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    endpoint: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    p256dh: Mapped[str] = mapped_column(Text, nullable=False)
+    auth: Mapped[str] = mapped_column(Text, nullable=False)
+    expiration_time: Mapped[float | None] = mapped_column(Float, nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

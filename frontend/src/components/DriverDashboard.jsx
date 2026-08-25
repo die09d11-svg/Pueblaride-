@@ -5,6 +5,7 @@ import ChatBox from "./ChatBox";
 import DriverDocuments from "./DriverDocuments";
 import MapPicker from "./MapPicker";
 import RideHistory from "./RideHistory";
+import MapsActions from "./MapsActions";
 
 const fallback = { lat: 19.0520, lng: -98.2130 };
 
@@ -31,7 +32,7 @@ export default function DriverDashboard({ user, onUserChange }) {
   }, []);
 
   useRealtime((event) => {
-    if (["ride_update", "location", "sos", "chat"].includes(event.type)) refresh();
+    if (["ride_update", "location", "sos", "chat", "notification"].includes(event.type)) refresh();
   });
 
   async function sendLocation(point) {
@@ -46,7 +47,7 @@ export default function DriverDashboard({ user, onUserChange }) {
       return undefined;
     }
     const watch = navigator.geolocation.watchPosition(
-      (pos) => sendLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      (pos) => sendLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy_m: pos.coords.accuracy }),
       () => setLocation((current) => current || fallback),
       { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
     );
@@ -112,7 +113,7 @@ export default function DriverDashboard({ user, onUserChange }) {
         {view === "documents" && <DriverDocuments />}
         {view === "history" && <RideHistory rides={history} role="DRIVER" onChange={refresh} />}
         {view === "ride" && (currentRide ? (
-          <ActiveDriverRide ride={currentRide} user={user} action={action} />
+          <ActiveDriverRide ride={currentRide} user={user} action={action} currentLocation={location} />
         ) : (
           <>
             <h3>Solicitudes sin asignar</h3>
@@ -141,10 +142,15 @@ export default function DriverDashboard({ user, onUserChange }) {
   );
 }
 
-function ActiveDriverRide({ ride, user, action }) {
+function ActiveDriverRide({ ride, user, action, currentLocation }) {
+  const navigationTarget = ride.status === "IN_PROGRESS"
+    ? { lat: ride.destination_lat, lng: ride.destination_lng }
+    : { lat: ride.origin_lat, lng: ride.origin_lng };
+  const navigationLabel = ride.status === "IN_PROGRESS" ? "Ir al destino" : "Ir por el cliente";
+  const statusLabels = { ACCEPTED: "En camino al cliente", DRIVER_ARRIVED: "Llegaste al cliente", IN_PROGRESS: "Viaje en curso" };
   return (
     <div className="ride-card">
-      <div className="status-pill">{ride.status}</div>
+      <div className="status-pill">{statusLabels[ride.status] || ride.status}</div>
       <h3>Viaje #{ride.id}</h3>
       <div className="driver-info">
         <strong>Cliente: {ride.client.name}</strong>
@@ -156,10 +162,13 @@ function ActiveDriverRide({ ride, user, action }) {
         {ride.trip_notes && <span>Nota: {ride.trip_notes}</span>}
         <span>Asignación: {ride.assigned_by === "AUTO" ? "automática" : "manual"}</span>
       </div>
-      {["ACCEPTED", "IN_PROGRESS"].includes(ride.status) && <ChatBox rideId={ride.id} currentUserId={user.id} />}
-      {ride.status === "ACCEPTED" && <button className="primary" onClick={() => action(ride.id, "start")}>Iniciar viaje</button>}
+      <MapsActions current={currentLocation} target={navigationTarget} targetLabel={navigationLabel} />
+      {["ACCEPTED", "DRIVER_ARRIVED", "IN_PROGRESS"].includes(ride.status) && <ChatBox rideId={ride.id} currentUserId={user.id} />}
+      {ride.status === "ACCEPTED" && <button className="secondary" onClick={() => action(ride.id, "arrive")}>Llegué · avisar al cliente</button>}
+      {ride.status === "ACCEPTED" && <p className="arrival-note">La app también marcará tu llegada automáticamente al entrar en la geocerca del punto de recogida.</p>}
+      {ride.status === "DRIVER_ARRIVED" && <button className="primary" onClick={() => action(ride.id, "start")}>Cliente a bordo · iniciar viaje</button>}
       {ride.status === "IN_PROGRESS" && <button className="primary" onClick={() => action(ride.id, "complete")}>Finalizar viaje</button>}
-      {ride.status === "ACCEPTED" && <button className="danger" onClick={() => action(ride.id, "cancel")}>Cancelar</button>}
+      {["ACCEPTED", "DRIVER_ARRIVED"].includes(ride.status) && <button className="danger" onClick={() => action(ride.id, "cancel")}>Cancelar</button>}
     </div>
   );
 }

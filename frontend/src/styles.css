@@ -163,3 +163,28 @@ a { color: #4338ca; font-weight: 700; text-decoration: none; }
   .share-map { height: 360px; }
   .public-share { padding: 10px; }
 }
+
+/* Etapa 3.5: navegación, geocerca y centro de notificaciones */
+.topbar .brand-line { display: flex; align-items: baseline; gap: 10px; }
+.topbar .topbar-actions { display: flex; align-items: center; gap: 10px; }
+.maps-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+.map-action { display: flex; align-items: center; justify-content: center; min-height: 42px; padding: 9px 10px; border-radius: 11px; border: 1px solid #cbd5e1; background: #fff; color: #334155; text-align: center; font-size: .82rem; font-weight: 800; }
+.map-action.primary-link { background: #111827; color: #fff; border-color: #111827; }
+.arrival-note { margin: 8px 0 0; color: #64748b; font-size: .8rem; line-height: 1.35; }
+.notification-center { position: relative; }
+.notification-button { position: relative; width: 42px; height: 42px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; color: #111827; padding: 0; font-size: 1.1rem; }
+.notification-badge { position: absolute; top: -6px; right: -7px; min-width: 19px; height: 19px; display: grid; place-items: center; padding: 0 5px; border-radius: 999px; background: #dc2626; color: white !important; font-size: .65rem !important; font-weight: 900; }
+.notification-popover { position: absolute; z-index: 3000; top: calc(100% + 9px); right: 0; width: min(390px, calc(100vw - 22px)); max-height: min(620px, calc(100vh - 90px)); overflow: hidden; display: grid; gap: 10px; padding: 14px; border: 1px solid #e2e8f0; border-radius: 16px; background: white; box-shadow: 0 24px 60px rgba(15,23,42,.18); }
+.notification-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.notification-enable { width: 100% !important; }
+.notification-help { color: #64748b; line-height: 1.35; }
+.notification-list { overflow-y: auto; display: grid; gap: 7px; max-height: 450px; }
+.notification-item { width: 100%; display: grid; gap: 4px; text-align: left; padding: 11px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; color: #0f172a; }
+.notification-item.unread { background: #eef2ff; border-color: #c7d2fe; }
+.notification-item span { color: #475569; font-size: .82rem; line-height: 1.35; }
+.notification-item small { color: #94a3b8; font-size: .7rem; }
+@media (max-width: 600px) {
+  .maps-actions { grid-template-columns: 1fr; }
+  .topbar .brand-line span { display: none; }
+  .topbar .topbar-actions { gap: 6px; }
+}

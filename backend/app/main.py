@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import and_, func, or_, select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload
 
 from .config import settings
@@ -33,6 +33,8 @@ from .models import (
 from .presenters import ride_to_dict
 from .pricing import calculate_fare
 from .realtime import manager
+from .notification_service import notify_user
+from .notifications_api import router as notifications_router
 from .routing import get_route
 from .schemas import (
     AdminSummary,
@@ -55,15 +57,15 @@ from .schemas import (
 )
 from .security import create_access_token, decode_access_token, hash_password, verify_password
 from .seed import seed_demo_data, seed_reference_data
-from .services import haversine_km
+from .services import haversine_km, should_mark_driver_arrived
 from .spatial import nearby_verified_driver_distances
 from .stage3 import router as stage3_router
 
 
 logger = logging.getLogger("puebla_ride")
 
-ACTIVE_STATUSES = [RideStatus.REQUESTED, RideStatus.ACCEPTED, RideStatus.IN_PROGRESS]
-DRIVER_BUSY_STATUSES = [RideStatus.ACCEPTED, RideStatus.IN_PROGRESS]
+ACTIVE_STATUSES = [RideStatus.REQUESTED, RideStatus.ACCEPTED, RideStatus.DRIVER_ARRIVED, RideStatus.IN_PROGRESS]
+DRIVER_BUSY_STATUSES = [RideStatus.ACCEPTED, RideStatus.DRIVER_ARRIVED, RideStatus.IN_PROGRESS]
 
 
 def ride_options():
@@ -76,25 +78,58 @@ def ride_options():
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    # PostGIS sólo se activa en PostgreSQL. SQLite se conserva para las pruebas
-    # locales y no requiere extensiones.
-    if engine.dialect.name == "postgresql":
-        with engine.begin() as connection:
-            connection.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
+    # El primer arranque de la imagen PostGIS puede aceptar conexiones y luego
+    # reiniciar mientras instala extensiones. Reintentamos toda la preparación
+    # de la base para que FastAPI no muera por esa ventana de inicialización.
+    last_error = None
+    for attempt in range(1, settings.database_startup_retries + 1):
+        try:
+            if engine.dialect.name == "postgresql":
+                with engine.begin() as connection:
+                    connection.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
 
-    Base.metadata.create_all(bind=engine)
+            Base.metadata.create_all(bind=engine)
 
-    if engine.dialect.name == "postgresql":
-        # Índice espacial de expresión: evita escanear todas las ubicaciones al
-        # buscar conductores cercanos con ST_DWithin.
-        with engine.begin() as connection:
-            connection.execute(text(
-                """
-                CREATE INDEX IF NOT EXISTS ix_user_locations_geography
-                ON user_locations USING GIST
-                ((ST_SetSRID(ST_MakePoint(lng, lat), 4326)::geography))
-                """
-            ))
+            if engine.dialect.name == "postgresql":
+                # Migraciones ligeras compatibles con instalaciones v3 ya existentes.
+                with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+                    connection.execute(text("ALTER TYPE ride_status ADD VALUE IF NOT EXISTS 'DRIVER_ARRIVED'"))
+                with engine.begin() as connection:
+                    connection.execute(text("ALTER TABLE rides ADD COLUMN IF NOT EXISTS arrived_at TIMESTAMP"))
+                    connection.execute(text("DROP INDEX IF EXISTS uq_active_driver_ride"))
+                    connection.execute(text("DROP INDEX IF EXISTS uq_active_client_ride"))
+                    connection.execute(text(
+                        """
+                        CREATE UNIQUE INDEX IF NOT EXISTS uq_active_driver_ride
+                        ON rides (driver_id)
+                        WHERE driver_id IS NOT NULL AND status IN ('ACCEPTED','DRIVER_ARRIVED','IN_PROGRESS')
+                        """
+                    ))
+                    connection.execute(text(
+                        """
+                        CREATE UNIQUE INDEX IF NOT EXISTS uq_active_client_ride
+                        ON rides (client_id)
+                        WHERE status IN ('REQUESTED','ACCEPTED','DRIVER_ARRIVED','IN_PROGRESS')
+                        """
+                    ))
+                    connection.execute(text(
+                        """
+                        CREATE INDEX IF NOT EXISTS ix_user_locations_geography
+                        ON user_locations USING GIST
+                        ((ST_SetSRID(ST_MakePoint(lng, lat), 4326)::geography))
+                        """
+                    ))
+            last_error = None
+            break
+        except SQLAlchemyError as exc:
+            last_error = exc
+            logger.warning(
+                "Base de datos aún no estable (intento %s/%s): %s",
+                attempt, settings.database_startup_retries, exc,
+            )
+            await asyncio.sleep(settings.database_startup_retry_seconds)
+    if last_error is not None:
+        raise last_error
 
     db = SessionLocal()
     try:
@@ -117,7 +152,7 @@ async def lifespan(_: FastAPI):
         await manager.stop()
 
 
-app = FastAPI(title=settings.app_name, version="3.0.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="3.5.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -126,6 +161,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(stage3_router)
+app.include_router(notifications_router)
 
 
 def get_ride_or_404(db: Session, ride_id: int) -> Ride:
@@ -217,6 +253,31 @@ def queue_ride_notifications(background_tasks: BackgroundTasks, ride: Ride):
     if ride.driver_id:
         background_tasks.add_task(manager.send_user, ride.driver_id, {"type": "ride_update", "ride_id": ride.id, "status": ride.status.value})
 
+    if ride.status == RideStatus.SCHEDULED:
+        background_tasks.add_task(notify_user, ride.client_id, "Viaje programado", "Tu viaje quedó reservado correctamente.", "RIDE_SCHEDULED", ride_id=ride.id)
+    elif ride.status == RideStatus.REQUESTED:
+        background_tasks.add_task(notify_user, ride.client_id, "Buscando chofer", "Estamos buscando un chofer disponible cerca de tu origen.", "RIDE_REQUESTED", ride_id=ride.id)
+    elif ride.status == RideStatus.ACCEPTED:
+        background_tasks.add_task(notify_user, ride.client_id, "Chofer asignado", "Tu chofer va en camino al punto de recogida.", "DRIVER_ASSIGNED", ride_id=ride.id)
+        if ride.driver_id:
+            background_tasks.add_task(notify_user, ride.driver_id, "Nuevo viaje asignado", f"Dirígete al punto de recogida del viaje #{ride.id}.", "RIDE_ASSIGNED", ride_id=ride.id)
+    elif ride.status == RideStatus.DRIVER_ARRIVED:
+        background_tasks.add_task(notify_user, ride.client_id, "Tu chofer llegó", "El chofer ya se encuentra en el punto de recogida.", "DRIVER_ARRIVED", ride_id=ride.id)
+        if ride.driver_id:
+            background_tasks.add_task(notify_user, ride.driver_id, "Llegada registrada", "Se notificó al cliente que ya llegaste.", "ARRIVAL_CONFIRMED", ride_id=ride.id)
+    elif ride.status == RideStatus.IN_PROGRESS:
+        background_tasks.add_task(notify_user, ride.client_id, "Viaje iniciado", "Tu viaje ya está en curso.", "RIDE_STARTED", ride_id=ride.id)
+        if ride.driver_id:
+            background_tasks.add_task(notify_user, ride.driver_id, "Viaje iniciado", "Navega hacia el destino del cliente.", "RIDE_STARTED", ride_id=ride.id)
+    elif ride.status == RideStatus.COMPLETED:
+        background_tasks.add_task(notify_user, ride.client_id, "Viaje finalizado", "El viaje terminó. Ya puedes calificar al chofer.", "RIDE_COMPLETED", ride_id=ride.id)
+        if ride.driver_id:
+            background_tasks.add_task(notify_user, ride.driver_id, "Viaje finalizado", "El viaje terminó y quedó registrado en tu historial.", "RIDE_COMPLETED", ride_id=ride.id)
+    elif ride.status == RideStatus.CANCELLED:
+        background_tasks.add_task(notify_user, ride.client_id, "Viaje cancelado", f"El viaje #{ride.id} fue cancelado.", "RIDE_CANCELLED", ride_id=ride.id)
+        if ride.driver_id:
+            background_tasks.add_task(notify_user, ride.driver_id, "Viaje cancelado", f"El viaje #{ride.id} fue cancelado.", "RIDE_CANCELLED", ride_id=ride.id)
+
 
 def normalize_scheduled_time(value: datetime | None) -> datetime | None:
     if value is None:
@@ -281,8 +342,18 @@ async def scheduled_dispatch_loop():
             rides = dispatch_due_scheduled_rides(db)
             for ride in rides:
                 await manager.send_user(ride.client_id, {"type": "ride_update", "ride_id": ride.id, "status": ride.status.value})
+                await notify_user(
+                    ride.client_id, "Tu viaje programado se acerca",
+                    "La reserva entró a despacho y estamos asignando un chofer.",
+                    "SCHEDULED_DISPATCH", ride_id=ride.id,
+                )
                 if ride.driver_id:
                     await manager.send_user(ride.driver_id, {"type": "ride_update", "ride_id": ride.id, "status": ride.status.value})
+                    await notify_user(
+                        ride.driver_id, "Viaje programado asignado",
+                        f"Tienes asignado el viaje #{ride.id}; dirígete al punto de recogida.",
+                        "RIDE_ASSIGNED", ride_id=ride.id,
+                    )
         except Exception:
             db.rollback()
             logger.exception("Error en el despachador de viajes programados")
@@ -292,7 +363,7 @@ async def scheduled_dispatch_loop():
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": settings.app_name, "version": "3.0.0"}
+    return {"status": "ok", "service": settings.app_name, "version": "3.5.0"}
 
 
 @app.post("/api/auth/register", response_model=TokenResponse, status_code=201)
@@ -392,19 +463,46 @@ def update_location(
         location.lng = payload.lng
         location.updated_at = datetime.utcnow()
 
-    ride = db.scalar(select(Ride).where(active_ride_query(user)).order_by(Ride.created_at.desc()))
+    ride_query = select(Ride).where(active_ride_query(user)).order_by(Ride.created_at.desc())
+    if user.role == UserRole.DRIVER:
+        ride_query = ride_query.with_for_update()
+    ride = db.scalar(ride_query)
     other_user_id = None
+    auto_arrived = False
+    distance_to_pickup_m = None
     if ride:
         db.add(LocationPing(ride_id=ride.id, user_id=user.id, lat=payload.lat, lng=payload.lng))
         other_user_id = ride.driver_id if user.role == UserRole.CLIENT else ride.client_id
+        if user.role == UserRole.DRIVER and ride.status == RideStatus.ACCEPTED:
+            distance_to_pickup_m = haversine_km(payload.lat, payload.lng, ride.origin_lat, ride.origin_lng) * 1000
+            if should_mark_driver_arrived(
+                distance_to_pickup_m, payload.accuracy_m,
+                settings.driver_arrival_radius_m, settings.driver_arrival_max_accuracy_m,
+            ):
+                ride.status = RideStatus.DRIVER_ARRIVED
+                ride.arrived_at = datetime.utcnow()
+                add_event(
+                    db, ride.id, "DRIVER_ARRIVED", user.id,
+                    f"Llegada automática a {distance_to_pickup_m:.0f} m del origen"
+                    + (f"; precisión GPS {payload.accuracy_m:.0f} m" if payload.accuracy_m is not None else ""),
+                )
+                auto_arrived = True
     db.commit()
 
     if other_user_id:
         background_tasks.add_task(
             manager.send_user,
             other_user_id,
-            {"type": "location", "user_id": user.id, "ride_id": ride.id, "lat": payload.lat, "lng": payload.lng},
+            {
+                "type": "location", "user_id": user.id, "ride_id": ride.id,
+                "lat": payload.lat, "lng": payload.lng,
+                "distance_to_pickup_m": round(distance_to_pickup_m, 1) if distance_to_pickup_m is not None else None,
+            },
         )
+    if auto_arrived:
+        result = get_ride_or_404(db, ride.id)
+        queue_ride_notifications(background_tasks, result)
+        return {"message": "Ubicación actualizada; llegada detectada automáticamente"}
     return {"message": "Ubicación actualizada"}
 
 
@@ -658,6 +756,33 @@ def accept_ride(
     return ride_to_dict(result)
 
 
+@app.post("/api/rides/{ride_id}/arrive", response_model=RideOut)
+def mark_driver_arrived(
+    ride_id: int,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(require_role(UserRole.DRIVER)),
+    db: Session = Depends(get_db),
+):
+    ride = get_ride_or_404(db, ride_id)
+    if ride.driver_id != user.id:
+        raise HTTPException(status_code=403, detail="Este viaje no te pertenece")
+    if ride.status == RideStatus.DRIVER_ARRIVED:
+        return ride_to_dict(ride)
+    if ride.status != RideStatus.ACCEPTED:
+        raise HTTPException(status_code=409, detail="Sólo puedes marcar llegada cuando vas hacia el cliente")
+    ride.status = RideStatus.DRIVER_ARRIVED
+    ride.arrived_at = datetime.utcnow()
+    detail = "Llegada confirmada manualmente"
+    if user.location:
+        distance_m = haversine_km(user.location.lat, user.location.lng, ride.origin_lat, ride.origin_lng) * 1000
+        detail += f" a {distance_m:.0f} m del origen"
+    add_event(db, ride.id, "DRIVER_ARRIVED", user.id, detail)
+    db.commit()
+    result = get_ride_or_404(db, ride.id)
+    queue_ride_notifications(background_tasks, result)
+    return ride_to_dict(result)
+
+
 @app.post("/api/rides/{ride_id}/start", response_model=RideOut)
 def start_ride(
     ride_id: int,
@@ -668,8 +793,8 @@ def start_ride(
     ride = get_ride_or_404(db, ride_id)
     if ride.driver_id != user.id:
         raise HTTPException(status_code=403, detail="Este viaje no te pertenece")
-    if ride.status != RideStatus.ACCEPTED:
-        raise HTTPException(status_code=409, detail="El viaje debe estar aceptado antes de iniciarse")
+    if ride.status != RideStatus.DRIVER_ARRIVED:
+        raise HTTPException(status_code=409, detail="Primero debes confirmar tu llegada al punto de recogida")
     ride.status = RideStatus.IN_PROGRESS
     ride.started_at = datetime.utcnow()
     add_event(db, ride.id, "STARTED", user.id)
@@ -727,7 +852,7 @@ def cancel_ride(
         raise HTTPException(status_code=403, detail="Este viaje no te pertenece")
     if user.role == UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="El administrador no cancela viajes desde este endpoint")
-    if ride.status not in [RideStatus.SCHEDULED, RideStatus.REQUESTED, RideStatus.ACCEPTED]:
+    if ride.status not in [RideStatus.SCHEDULED, RideStatus.REQUESTED, RideStatus.ACCEPTED, RideStatus.DRIVER_ARRIVED]:
         raise HTTPException(status_code=409, detail="Este viaje ya no se puede cancelar")
     ride.status = RideStatus.CANCELLED
     ride.cancelled_at = datetime.utcnow()
@@ -801,6 +926,7 @@ def admin_rides(_: User = Depends(require_role(UserRole.ADMIN)), db: Session = D
 def verify_driver(
     driver_id: int,
     payload: VerifyDriverRequest,
+    background_tasks: BackgroundTasks,
     _: User = Depends(require_role(UserRole.ADMIN)),
     db: Session = Depends(get_db),
 ):
@@ -808,7 +934,17 @@ def verify_driver(
     if profile is None:
         raise HTTPException(status_code=404, detail="Chofer no encontrado")
     profile.is_verified = payload.is_verified
+    if not payload.is_verified:
+        driver = db.get(User, driver_id)
+        if driver:
+            driver.is_online = False
     db.commit()
+    background_tasks.add_task(
+        notify_user, driver_id,
+        "Cuenta de chofer verificada" if payload.is_verified else "Verificación de chofer revocada",
+        "Ya puedes operar en Puebla Ride." if payload.is_verified else "Tu cuenta quedó fuera de línea hasta una nueva verificación.",
+        "DRIVER_VERIFICATION",
+    )
     return {"message": "Verificación actualizada"}
 
 

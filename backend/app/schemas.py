@@ -61,6 +61,7 @@ class TokenResponse(BaseModel):
 class LocationUpdate(BaseModel):
     lat: float = Field(ge=-90, le=90)
     lng: float = Field(ge=-180, le=180)
+    accuracy_m: float | None = Field(default=None, ge=0, le=5000)
 
 
 class OnlineUpdate(BaseModel):
@@ -140,6 +141,7 @@ class RideOut(BaseModel):
     share_token: str | None = None
     created_at: datetime
     accepted_at: datetime | None
+    arrived_at: datetime | None = None
     started_at: datetime | None
     completed_at: datetime | None
     cancelled_at: datetime | None
@@ -335,3 +337,37 @@ class ShareRideOut(BaseModel):
     scheduled_for: datetime | None
     started_at: datetime | None
     completed_at: datetime | None
+
+
+class NotificationOut(BaseModel):
+    id: int
+    user_id: int
+    ride_id: int | None
+    notification_type: str
+    title: str
+    body: str
+    data: dict | None = None
+    read_at: datetime | None
+    created_at: datetime
+
+
+class NotificationListOut(BaseModel):
+    items: list[NotificationOut]
+    unread_count: int
+
+
+class NotificationConfigOut(BaseModel):
+    push_enabled: bool
+    vapid_public_key: str | None = None
+    arrival_radius_m: float
+
+
+class PushSubscriptionCreate(BaseModel):
+    endpoint: str = Field(min_length=10, max_length=4096)
+    p256dh: str = Field(min_length=10, max_length=4096)
+    auth: str = Field(min_length=4, max_length=1024)
+    expiration_time: float | None = None
+
+
+class PushSubscriptionDelete(BaseModel):
+    endpoint: str = Field(min_length=10, max_length=4096)

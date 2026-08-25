@@ -29,7 +29,20 @@ class Settings(BaseSettings):
     upload_dir: str = "/app/uploads"
     max_document_mb: int = 8
 
+    driver_arrival_radius_m: float = 70.0
+    driver_arrival_max_accuracy_m: float = 120.0
+    database_startup_retries: int = 40
+    database_startup_retry_seconds: float = 2.0
+
+    vapid_public_key: str | None = None
+    vapid_private_key: str | None = None
+    vapid_subject: str = "mailto:admin@pueblaride.local"
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @property
+    def web_push_enabled(self) -> bool:
+        return bool(self.vapid_public_key and self.vapid_private_key)
 
     @property
     def cors_origin_list(self) -> list[str]:

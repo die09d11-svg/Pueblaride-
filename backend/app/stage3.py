@@ -33,6 +33,7 @@ from .models import (
     UserRole,
 )
 from .realtime import manager
+from .notification_service import notify_admins, notify_user
 from .schemas import (
     ChatMessageCreate,
     ChatMessageOut,
@@ -161,7 +162,7 @@ def create_sos(
     ride = _ride_for_participant(db, ride_id, user)
     if user.role == UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="El administrador no genera SOS")
-    if ride.status not in {RideStatus.REQUESTED, RideStatus.ACCEPTED, RideStatus.IN_PROGRESS}:
+    if ride.status not in {RideStatus.REQUESTED, RideStatus.ACCEPTED, RideStatus.DRIVER_ARRIVED, RideStatus.IN_PROGRESS}:
         raise HTTPException(status_code=409, detail="El SOS sólo está disponible durante un viaje activo")
 
     location = user.location
@@ -180,9 +181,8 @@ def create_sos(
     other_id = ride.driver_id if user.id == ride.client_id else ride.client_id
     if other_id:
         background_tasks.add_task(manager.send_user, other_id, {"type": "sos", "ride_id": ride.id, "event_id": event.id})
-    admin_ids = db.scalars(select(User.id).where(User.role == UserRole.ADMIN)).all()
-    for admin_id in admin_ids:
-        background_tasks.add_task(manager.send_user, admin_id, {"type": "sos", "ride_id": ride.id, "event_id": event.id})
+        background_tasks.add_task(notify_user, other_id, "Alerta SOS en tu viaje", f"{user.name} activó una alerta de seguridad.", "SOS", ride_id=ride.id, data={"event_id": event.id})
+    background_tasks.add_task(notify_admins, "Alerta SOS activa", f"Alerta de seguridad en viaje #{ride.id}.", "SOS_ADMIN", ride_id=ride.id, data={"event_id": event.id})
     return event
 
 
@@ -260,7 +260,7 @@ def send_message(
     ride = _ride_for_participant(db, ride_id, user)
     if user.role == UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="El administrador no participa en el chat del viaje")
-    if ride.status not in {RideStatus.ACCEPTED, RideStatus.IN_PROGRESS}:
+    if ride.status not in {RideStatus.ACCEPTED, RideStatus.DRIVER_ARRIVED, RideStatus.IN_PROGRESS}:
         raise HTTPException(status_code=409, detail="El chat está disponible una vez asignado el chofer")
 
     message = ChatMessage(ride_id=ride.id, sender_id=user.id, body=payload.body.strip())
@@ -271,6 +271,7 @@ def send_message(
     other_id = ride.driver_id if user.id == ride.client_id else ride.client_id
     if other_id:
         background_tasks.add_task(manager.send_user, other_id, {"type": "chat", "ride_id": ride.id, "message_id": message.id})
+        background_tasks.add_task(notify_user, other_id, f"Mensaje de {user.name}", payload.body.strip(), "CHAT_MESSAGE", ride_id=ride.id, data={"message_id": message.id})
     return result
 
 
@@ -363,6 +364,7 @@ def admin_document_file(
 def review_driver_document(
     document_id: int,
     payload: DocumentReview,
+    background_tasks: BackgroundTasks,
     _: User = Depends(require_role(UserRole.ADMIN)),
     db: Session = Depends(get_db),
 ):
@@ -384,6 +386,18 @@ def review_driver_document(
     if profile:
         profile.is_verified = required.issubset(verified_types)
         db.commit()
+    status_label = "aprobado" if document.status == DocumentStatus.VERIFIED else "rechazado"
+    background_tasks.add_task(
+        notify_user, document.driver_id, "Documento revisado",
+        f"Tu documento {document.document_type} fue {status_label}.",
+        "DOCUMENT_REVIEWED", data={"document_id": document.id, "status": document.status.value},
+    )
+    if profile and profile.is_verified:
+        background_tasks.add_task(
+            notify_user, document.driver_id, "Expediente aprobado",
+            "Tu expediente mínimo está verificado; ya puedes ponerte en línea.",
+            "DRIVER_VERIFIED",
+        )
     return document
 
 
@@ -402,6 +416,7 @@ def scheduled_rides(user: User = Depends(get_current_user), db: Session = Depend
 @router.post("/rides/{ride_id}/payment/confirm", response_model=PaymentRecordOut)
 def confirm_manual_payment(
     ride_id: int,
+    background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -423,6 +438,9 @@ def confirm_manual_payment(
     ride.payment_status = PaymentStatus.PAID
     db.commit()
     db.refresh(record)
+    background_tasks.add_task(notify_user, ride.client_id, "Pago confirmado", f"El pago del viaje #{ride.id} quedó confirmado.", "PAYMENT_CONFIRMED", ride_id=ride.id)
+    if ride.driver_id:
+        background_tasks.add_task(notify_user, ride.driver_id, "Pago confirmado", f"El pago del viaje #{ride.id} quedó confirmado.", "PAYMENT_CONFIRMED", ride_id=ride.id)
     return record
 
 
@@ -433,7 +451,7 @@ def public_shared_ride(token: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Enlace de viaje no encontrado")
     driver = ride.driver
     profile = driver.driver_profile if driver else None
-    location = driver.location if driver and ride.status in {RideStatus.ACCEPTED, RideStatus.IN_PROGRESS} else None
+    location = driver.location if driver and ride.status in {RideStatus.ACCEPTED, RideStatus.DRIVER_ARRIVED, RideStatus.IN_PROGRESS} else None
     return {
         "ride_id": ride.id,
         "status": ride.status,

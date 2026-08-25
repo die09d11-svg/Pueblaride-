@@ -33,7 +33,7 @@ export default function AdminDashboard({ user }) {
   }, []);
 
   useRealtime((event) => {
-    if (["ride_update", "sos"].includes(event.type)) refresh();
+    if (["ride_update", "sos", "notification"].includes(event.type)) refresh();
   });
   useEffect(() => { refresh(); }, [refresh]);
 

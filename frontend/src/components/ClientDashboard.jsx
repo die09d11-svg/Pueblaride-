@@ -6,6 +6,7 @@ import ChatBox from "./ChatBox";
 import MapPicker from "./MapPicker";
 import RideHistory from "./RideHistory";
 import SafetyPanel from "./SafetyPanel";
+import MapsActions from "./MapsActions";
 
 const fallback = { lat: 19.0414, lng: -98.2063 };
 
@@ -52,7 +53,7 @@ export default function ClientDashboard({ user }) {
   }, []);
 
   useRealtime((event) => {
-    if (["ride_update", "location", "sos", "chat"].includes(event.type)) refresh();
+    if (["ride_update", "location", "sos", "chat", "notification"].includes(event.type)) refresh();
   });
 
   async function updateLocation(point, address = "Mi ubicación") {
@@ -83,7 +84,7 @@ export default function ClientDashboard({ user }) {
     const watch = navigator.geolocation.watchPosition(
       (pos) => api("/location", {
         method: "PUT",
-        body: JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+        body: JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy_m: pos.coords.accuracy }),
       }).catch(() => {}),
       () => {},
       { enableHighAccuracy: true, maximumAge: 4000, timeout: 10000 }
@@ -212,7 +213,7 @@ export default function ClientDashboard({ user }) {
         {view === "scheduled" && <ScheduledList rides={scheduled} onCancel={cancelRide} />}
         {view === "safety" && <SafetyPanel ride={currentRide} />}
         {view === "ride" && (currentRide ? (
-          <RideStatus ride={currentRide} user={user} onCancel={() => cancelRide()} />
+          <RideStatus ride={currentRide} user={user} currentLocation={origin} onCancel={() => cancelRide()} />
         ) : (
           <>
             <AddressSearch label="Origen" value={originAddress} placeholder="Calle, colonia o lugar" onSelect={(p) => selectAddress("origin", p)} />
@@ -222,6 +223,7 @@ export default function ClientDashboard({ user }) {
               <button className={pickMode === "destination" ? "active" : ""} onClick={() => setPickMode("destination")}>Marcar destino</button>
             </div>
             <button className="secondary" onClick={useMyLocation}>Usar mi ubicación GPS</button>
+            <MapsActions current={origin} />
 
             <div className="trip-options">
               <label>Pasajeros<select value={passengers} onChange={(e) => setPassengers(e.target.value)}>{[1,2,3,4,5,6].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
@@ -267,8 +269,9 @@ function ScheduledList({ rides, onCancel }) {
   </article>)}</div>;
 }
 
-function RideStatus({ ride, user, onCancel }) {
-  const labels = { REQUESTED: "Buscando chofer", ACCEPTED: "Chofer en camino", IN_PROGRESS: "Viaje en curso" };
+function RideStatus({ ride, user, currentLocation, onCancel }) {
+  const labels = { REQUESTED: "Buscando chofer", ACCEPTED: "Chofer en camino", DRIVER_ARRIVED: "Tu chofer llegó", IN_PROGRESS: "Viaje en curso" };
+  const driverPoint = ride.driver?.lat != null && ride.driver?.lng != null ? { lat: ride.driver.lat, lng: ride.driver.lng } : null;
   return (
     <div className="ride-card">
       <div className="status-pill">{labels[ride.status] || ride.status}</div>
@@ -278,17 +281,21 @@ function RideStatus({ ride, user, onCancel }) {
       <p className="muted">Pago: {ride.payment_method} · {ride.passenger_count} pasajero(s)</p>
       {ride.trip_notes && <p className="trip-note">Nota: {ride.trip_notes}</p>}
       {ride.driver ? (
-        <div className="driver-info">
-          <strong>{ride.driver.name} {ride.driver.is_verified ? "✓" : ""}</strong>
-          <span>{ride.driver.vehicle}</span>
-          <span>Placa: {ride.driver.plate}</span>
-          <span>Calificación: {ride.driver.rating?.toFixed?.(1) || "—"}</span>
-          <a href={`tel:${ride.driver.phone}`}>Llamar al chofer</a>
-          <span>Asignación: {ride.assigned_by === "AUTO" ? "automática" : "manual"}</span>
-        </div>
+        <>
+          <div className="driver-info">
+            <strong>{ride.driver.name} {ride.driver.is_verified ? "✓" : ""}</strong>
+            <span>{ride.driver.vehicle}</span>
+            <span>Placa: {ride.driver.plate}</span>
+            <span>Calificación: {ride.driver.rating?.toFixed?.(1) || "—"}</span>
+            <a href={`tel:${ride.driver.phone}`}>Llamar al chofer</a>
+            <span>Asignación: {ride.assigned_by === "AUTO" ? "automática" : "manual"}</span>
+            {ride.arrived_at && <span>Llegó: {new Date(ride.arrived_at).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" })}</span>}
+          </div>
+          <MapsActions current={currentLocation} target={driverPoint} targetLabel="Ver chofer" />
+        </>
       ) : <p className="muted">La solicitud está visible para choferes conectados.</p>}
-      {ride.driver && ["ACCEPTED", "IN_PROGRESS"].includes(ride.status) && <ChatBox rideId={ride.id} currentUserId={user.id} />}
-      {ride.status !== "IN_PROGRESS" && <button className="danger" onClick={onCancel}>Cancelar viaje</button>}
+      {ride.driver && ["ACCEPTED", "DRIVER_ARRIVED", "IN_PROGRESS"].includes(ride.status) && <ChatBox rideId={ride.id} currentUserId={user.id} />}
+      {["REQUESTED", "ACCEPTED", "DRIVER_ARRIVED"].includes(ride.status) && <button className="danger" onClick={onCancel}>Cancelar viaje</button>}
     </div>
   );
 }
