@@ -188,3 +188,28 @@ a { color: #4338ca; font-weight: 700; text-decoration: none; }
   .topbar .brand-line span { display: none; }
   .topbar .topbar-actions { gap: 6px; }
 }
+
+/* Etapa 3.6: búsqueda explícita para geocodificación pública y despliegue */
+.address-search-row {
+  display: flex;
+  gap: 0.55rem;
+  align-items: stretch;
+}
+.address-search-row input {
+  flex: 1;
+  min-width: 0;
+}
+button.compact {
+  width: auto;
+  white-space: nowrap;
+  padding-left: 0.9rem;
+  padding-right: 0.9rem;
+}
+@media (max-width: 560px) {
+  .address-search-row {
+    align-items: stretch;
+  }
+  button.compact {
+    min-width: 88px;
+  }
+}

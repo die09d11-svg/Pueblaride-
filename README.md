@@ -1,8 +1,28 @@
-# Puebla Ride v3.5
+# Puebla Ride v3.6
 
 Aplicación full-stack tipo Uber/DiDi enfocada en Puebla capital, municipios y recorridos intermunicipales. Esta etapa convierte el prototipo web en una **PWA instalable** y añade funciones operativas necesarias para una prueba de campo controlada: direcciones, viajes programados, pagos manuales, comisión, seguridad, chat, calificaciones, expediente documental y despliegue HTTPS.
 
 > **Alcance real:** es una plataforma funcional para desarrollo, demostración y piloto controlado. Antes de transportar pasajeros de forma comercial deben resolverse regulación, seguros, privacidad, contratos, soporte 24/7, pagos reales, infraestructura con SLA y revisión profesional de seguridad.
+
+## Novedades de v3.6
+
+### Despliegue público desde Windows
+- Nuevo `DEPLOY_FROM_WINDOWS.ps1` para publicar desde PowerShell.
+- Configura el registro A de Cloudflare mediante API sin guardar el token en disco.
+- Instala Docker Engine/Compose en un VPS Ubuntu 24.04 mediante SSH.
+- Configura UFW para SSH/80/443.
+- Genera secretos PostgreSQL/JWT directamente en el VPS.
+- Genera y conserva las claves VAPID de Web Push.
+- Levanta el `docker-compose.prod.yml`, espera HTTPS de Caddy y después activa Cloudflare Proxy.
+- Configura Cloudflare en `Full (strict)`, `Always Use HTTPS` y WebSockets.
+- Incluye verificación post-despliegue y comandos remotos de diagnóstico.
+- Guía completa: `deployment/README_DEPLOY_WINDOWS.md`.
+
+### Geocodificación apta para piloto público
+- La búsqueda de direcciones deja de consultar en cada pulsación y ahora requiere **Buscar** o Enter.
+- Las respuestas de geocodificación se cachean en Redis durante 24 horas.
+- `ROUTING_URL` y `GEOCODING_URL` continúan siendo configurables para migrar a un proveedor con SLA o infraestructura propia.
+- Los servicios públicos de Nominatim/OSRM deben considerarse únicamente una base para piloto de bajo volumen, no infraestructura comercial garantizada.
 
 ## Novedades de v3.5
 
@@ -322,18 +342,18 @@ PAYMENTS_MODE=manual
 CARD_PAYMENTS_ENABLED=false
 ```
 
-## Persistencia v3.5
+## Persistencia v3.6
 
-V3.5 conserva los volúmenes de v3:
+V3.6 conserva los volúmenes de v3/v3.5:
 
 ```text
 postgres_data_v3
 driver_uploads_v3
 ```
 
-La actualización v3 → v3.5 aplica una migración ligera al arrancar. Para conservar usuarios, viajes y expedientes **no uses `docker compose down -v`**. Un borrado con `-v` sólo debe hacerse si deliberadamente quieres reiniciar todos los datos de una instalación de pruebas.
+Las actualizaciones v3 → v3.5 → v3.6 conservan la base y aplican las migraciones ligeras al arrancar. Para conservar usuarios, viajes y expedientes **no uses `docker compose down -v`**. Un borrado con `-v` sólo debe hacerse si deliberadamente quieres reiniciar todos los datos de una instalación de pruebas.
 
-## Endpoints de etapa 3 / 3.5
+## Endpoints de etapa 3 / 3.5 / 3.6
 
 ```text
 GET    /api/geocode/search?q=...
@@ -413,7 +433,7 @@ Prioridades restantes:
 
 ## Git
 
-La etapa 3.5 debe aparecer como un cuarto commit sobre los tres anteriores. Consulta:
+La etapa 3.6 debe aparecer como un quinto commit sobre los anteriores. Consulta:
 
 ```bash
 git log --oneline --decorate
