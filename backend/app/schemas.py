@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-from .models import RideStatus, UserRole
+from .models import DocumentStatus, EmergencyStatus, PaymentMethod, PaymentStatus, RideStatus, UserRole
 
 
 class RegisterRequest(BaseModel):
@@ -72,12 +72,14 @@ class RideEstimateRequest(BaseModel):
     origin_lng: float = Field(ge=-180, le=180)
     destination_lat: float = Field(ge=-90, le=90)
     destination_lng: float = Field(ge=-180, le=180)
+    scheduled_for: datetime | None = None
 
 
 class RideEstimateResponse(BaseModel):
     distance_km: float
     estimated_fare: float
     estimated_minutes: int
+    surge_multiplier: float = 1.0
     origin_zone: str
     destination_zone: str
     fare_type: str
@@ -88,6 +90,9 @@ class RideEstimateResponse(BaseModel):
 class RideCreate(RideEstimateRequest):
     origin_address: str = Field(default="Origen seleccionado", max_length=255)
     destination_address: str = Field(default="Destino seleccionado", max_length=255)
+    payment_method: PaymentMethod = PaymentMethod.CASH
+    passenger_count: int = Field(default=1, ge=1, le=6)
+    trip_notes: str | None = Field(default=None, max_length=500)
 
 
 class PersonSummary(BaseModel):
@@ -118,12 +123,21 @@ class RideOut(BaseModel):
     estimated_minutes: int
     estimated_fare: float
     final_fare: float | None
+    platform_fee: float | None = None
+    driver_payout: float | None = None
+    surge_multiplier: float = 1.0
     origin_zone: str
     destination_zone: str
     fare_type: str
     routing_source: str
     route_points: list[list[float]]
     assigned_by: str | None
+    payment_method: PaymentMethod
+    payment_status: PaymentStatus
+    scheduled_for: datetime | None = None
+    passenger_count: int = 1
+    trip_notes: str | None = None
+    share_token: str | None = None
     created_at: datetime
     accepted_at: datetime | None
     started_at: datetime | None
@@ -158,6 +172,8 @@ class AdminSummary(BaseModel):
     rides_active: int
     rides_completed: int
     gross_bookings_mxn: float
+    scheduled_rides: int = 0
+    open_emergencies: int = 0
 
 
 class AdminUserRow(BaseModel):
@@ -174,6 +190,7 @@ class AdminUserRow(BaseModel):
 
 class VerifyDriverRequest(BaseModel):
     is_verified: bool
+
 
 class ServiceAreaOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -196,3 +213,125 @@ class ServiceAreaUpdate(BaseModel):
     minimum_fare: float = Field(ge=0, le=5000)
     intercity_surcharge: float = Field(ge=0, le=5000)
     active: bool
+
+
+class GeocodeOut(BaseModel):
+    label: str
+    lat: float
+    lng: float
+    category: str | None = None
+
+
+class EmergencyContactCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    phone: str = Field(min_length=8, max_length=30)
+    relationship_name: str | None = Field(default=None, max_length=80)
+
+
+class EmergencyContactOut(EmergencyContactCreate):
+    id: int
+    created_at: datetime
+
+
+class SosCreate(BaseModel):
+    note: str | None = Field(default=None, max_length=255)
+
+
+class EmergencyEventOut(BaseModel):
+    id: int
+    ride_id: int
+    user_id: int
+    lat: float | None
+    lng: float | None
+    status: EmergencyStatus
+    note: str | None
+    created_at: datetime
+    resolved_at: datetime | None
+
+
+class EmergencyUpdate(BaseModel):
+    status: EmergencyStatus
+
+
+class RatingCreate(BaseModel):
+    score: int = Field(ge=1, le=5)
+    comment: str | None = Field(default=None, max_length=500)
+
+
+class RatingOut(BaseModel):
+    id: int
+    ride_id: int
+    author_id: int
+    target_id: int
+    score: int
+    comment: str | None
+    created_at: datetime
+
+
+class ChatMessageCreate(BaseModel):
+    body: str = Field(min_length=1, max_length=1000)
+
+
+class ChatMessageOut(BaseModel):
+    id: int
+    ride_id: int
+    sender_id: int
+    sender_name: str
+    body: str
+    created_at: datetime
+
+
+class DriverDocumentOut(BaseModel):
+    id: int
+    driver_id: int
+    document_type: str
+    original_name: str
+    content_type: str
+    status: DocumentStatus
+    review_note: str | None
+    uploaded_at: datetime
+    reviewed_at: datetime | None
+
+
+class DocumentReview(BaseModel):
+    status: DocumentStatus
+    review_note: str | None = Field(default=None, max_length=255)
+
+
+class PaymentConfigOut(BaseModel):
+    cash_enabled: bool = True
+    transfer_enabled: bool = True
+    card_enabled: bool
+    mode: str
+    commission_rate: float
+
+
+class PaymentRecordOut(BaseModel):
+    id: int
+    ride_id: int
+    method: PaymentMethod
+    status: PaymentStatus
+    amount_mxn: float
+    provider: str
+    provider_reference: str | None
+    created_at: datetime
+    paid_at: datetime | None
+
+
+class ShareRideOut(BaseModel):
+    ride_id: int
+    status: RideStatus
+    origin_address: str
+    destination_address: str
+    origin_lat: float
+    origin_lng: float
+    destination_lat: float
+    destination_lng: float
+    driver_name: str | None
+    vehicle: str | None
+    plate: str | None
+    driver_lat: float | None
+    driver_lng: float | None
+    scheduled_for: datetime | None
+    started_at: datetime | None
+    completed_at: datetime | None

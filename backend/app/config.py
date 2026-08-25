@@ -11,9 +11,23 @@ class Settings(BaseSettings):
 
     routing_url: str = "https://router.project-osrm.org"
     routing_timeout_seconds: float = 5.0
+    geocoding_url: str = "https://nominatim.openstreetmap.org"
+    geocoding_timeout_seconds: float = 5.0
+    geocoding_user_agent: str = "PueblaRide/3.0"
+    redis_url: str | None = None
+
     auto_assign_radius_km: float = 35.0
     intercity_per_km_mxn: float = 12.5
     intercity_minimum_fare_mxn: float = 90.0
+    scheduled_dispatch_lead_minutes: int = 20
+    scheduled_worker_seconds: int = 30
+
+    platform_commission_rate: float = 0.12
+    payments_mode: str = "manual"  # manual | demo | external
+    card_payments_enabled: bool = False
+
+    upload_dir: str = "/app/uploads"
+    max_document_mb: int = 8
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

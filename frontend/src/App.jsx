@@ -4,9 +4,15 @@ import AuthScreen from "./components/AuthScreen";
 import ClientDashboard from "./components/ClientDashboard";
 import DriverDashboard from "./components/DriverDashboard";
 import AdminDashboard from "./components/AdminDashboard";
+import ShareRide from "./components/ShareRide";
 import "./styles.css";
 
 export default function App() {
+  const shareToken = new URLSearchParams(window.location.search).get("share");
+  return shareToken ? <ShareRide token={shareToken} /> : <AuthenticatedApp />;
+}
+
+function AuthenticatedApp() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(Boolean(getToken()));
 

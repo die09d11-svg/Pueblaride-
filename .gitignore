@@ -10,3 +10,8 @@ dist/
 .idea/
 .vscode/
 .env.production
+.env.prod
+uploads/
+*.db
+
+.env

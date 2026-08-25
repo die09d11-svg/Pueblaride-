@@ -1,10 +1,13 @@
+import asyncio
 import json
+import logging
+import secrets
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -13,7 +16,12 @@ from .db import Base, SessionLocal, engine, get_db
 from .deps import get_current_user, require_role
 from .models import (
     DriverProfile,
+    EmergencyEvent,
+    EmergencyStatus,
     LocationPing,
+    PaymentMethod,
+    PaymentRecord,
+    PaymentStatus,
     Ride,
     RideEvent,
     RideStatus,
@@ -48,7 +56,11 @@ from .schemas import (
 from .security import create_access_token, decode_access_token, hash_password, verify_password
 from .seed import seed_demo_data, seed_reference_data
 from .services import haversine_km
+from .spatial import nearby_verified_driver_distances
+from .stage3 import router as stage3_router
 
+
+logger = logging.getLogger("puebla_ride")
 
 ACTIVE_STATUSES = [RideStatus.REQUESTED, RideStatus.ACCEPTED, RideStatus.IN_PROGRESS]
 DRIVER_BUSY_STATUSES = [RideStatus.ACCEPTED, RideStatus.IN_PROGRESS]
@@ -64,7 +76,26 @@ def ride_options():
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    # PostGIS sólo se activa en PostgreSQL. SQLite se conserva para las pruebas
+    # locales y no requiere extensiones.
+    if engine.dialect.name == "postgresql":
+        with engine.begin() as connection:
+            connection.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
+
     Base.metadata.create_all(bind=engine)
+
+    if engine.dialect.name == "postgresql":
+        # Índice espacial de expresión: evita escanear todas las ubicaciones al
+        # buscar conductores cercanos con ST_DWithin.
+        with engine.begin() as connection:
+            connection.execute(text(
+                """
+                CREATE INDEX IF NOT EXISTS ix_user_locations_geography
+                ON user_locations USING GIST
+                ((ST_SetSRID(ST_MakePoint(lng, lat), 4326)::geography))
+                """
+            ))
+
     db = SessionLocal()
     try:
         seed_reference_data(db)
@@ -72,10 +103,21 @@ async def lifespan(_: FastAPI):
             seed_demo_data(db)
     finally:
         db.close()
-    yield
+
+    await manager.start()
+    worker = asyncio.create_task(scheduled_dispatch_loop())
+    try:
+        yield
+    finally:
+        worker.cancel()
+        try:
+            await worker
+        except asyncio.CancelledError:
+            pass
+        await manager.stop()
 
 
-app = FastAPI(title=settings.app_name, version="2.0.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="3.0.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -83,6 +125,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(stage3_router)
 
 
 def get_ride_or_404(db: Session, ride_id: int) -> Ride:
@@ -111,19 +154,26 @@ def driver_has_active_ride(db: Session, driver_id: int) -> bool:
 
 
 def auto_assign_ride(db: Session, ride: Ride) -> User | None:
-    drivers = db.scalars(
-        select(User)
-        .where(User.role == UserRole.DRIVER, User.is_online.is_(True))
-        .options(joinedload(User.location), joinedload(User.driver_profile))
-    ).unique().all()
-
-    candidates = []
-    for driver in drivers:
-        if not driver.location:
-            continue
-        distance = haversine_km(ride.origin_lat, ride.origin_lng, driver.location.lat, driver.location.lng)
-        if distance <= settings.auto_assign_radius_km:
-            candidates.append((distance, driver.id))
+    # En PostgreSQL/PostGIS el filtrado geográfico se hace dentro de SQL. En
+    # SQLite/pruebas se conserva el cálculo Haversine como fallback portable.
+    spatial_candidates = nearby_verified_driver_distances(
+        db, ride.origin_lat, ride.origin_lng, settings.auto_assign_radius_km
+    )
+    if spatial_candidates is not None:
+        candidates = [(distance, driver_id) for driver_id, distance in spatial_candidates]
+    else:
+        drivers = db.scalars(
+            select(User)
+            .where(User.role == UserRole.DRIVER, User.is_online.is_(True))
+            .options(joinedload(User.location), joinedload(User.driver_profile))
+        ).unique().all()
+        candidates = []
+        for driver in drivers:
+            if not driver.location or not driver.driver_profile or not driver.driver_profile.is_verified:
+                continue
+            distance = haversine_km(ride.origin_lat, ride.origin_lng, driver.location.lat, driver.location.lng)
+            if distance <= settings.auto_assign_radius_km:
+                candidates.append((distance, driver.id))
 
     for distance, driver_id in sorted(candidates):
         locked_driver = db.scalar(select(User).where(User.id == driver_id).with_for_update())
@@ -139,7 +189,7 @@ def auto_assign_ride(db: Session, ride: Ride) -> User | None:
 
 
 def auto_assign_pending_to_driver(db: Session, driver: User) -> Ride | None:
-    if not driver.location or driver_has_active_ride(db, driver.id):
+    if not driver.location or not driver.driver_profile or not driver.driver_profile.is_verified or driver_has_active_ride(db, driver.id):
         return None
     pending = db.scalars(
         select(Ride).where(Ride.status == RideStatus.REQUESTED).order_by(Ride.created_at.asc()).limit(100)
@@ -168,9 +218,81 @@ def queue_ride_notifications(background_tasks: BackgroundTasks, ride: Ride):
         background_tasks.add_task(manager.send_user, ride.driver_id, {"type": "ride_update", "ride_id": ride.id, "status": ride.status.value})
 
 
+def normalize_scheduled_time(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is not None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
+
+def current_surge_multiplier(db: Session) -> float:
+    online = db.scalar(
+        select(func.count()).select_from(User).where(User.role == UserRole.DRIVER, User.is_online.is_(True))
+    ) or 0
+    waiting = db.scalar(
+        select(func.count()).select_from(Ride).where(Ride.status == RideStatus.REQUESTED)
+    ) or 0
+    pressure = (waiting + 1) / max(online, 1)
+    if pressure >= 4:
+        return 1.35
+    if pressure >= 3:
+        return 1.25
+    if pressure >= 2:
+        return 1.15
+    return 1.0
+
+
+def dispatch_due_scheduled_rides(db: Session) -> list[Ride]:
+    cutoff = datetime.utcnow() + timedelta(minutes=settings.scheduled_dispatch_lead_minutes)
+    query = select(Ride).where(
+        Ride.status == RideStatus.SCHEDULED,
+        Ride.scheduled_for.is_not(None),
+        Ride.scheduled_for <= cutoff,
+    ).order_by(Ride.scheduled_for.asc()).limit(50)
+    if db.bind and db.bind.dialect.name == "postgresql":
+        query = query.with_for_update(skip_locked=True)
+    due = db.scalars(query).all()
+    dispatched: list[Ride] = []
+    for ride in due:
+        client_busy = db.scalar(
+            select(Ride.id).where(
+                Ride.client_id == ride.client_id,
+                Ride.id != ride.id,
+                Ride.status.in_(ACTIVE_STATUSES),
+            ).limit(1)
+        )
+        if client_busy:
+            continue
+        ride.status = RideStatus.REQUESTED
+        add_event(db, ride.id, "SCHEDULED_DISPATCHED", ride.client_id, "Viaje programado liberado a despacho")
+        auto_assign_ride(db, ride)
+        dispatched.append(ride)
+    if dispatched:
+        db.commit()
+    return dispatched
+
+
+async def scheduled_dispatch_loop():
+    while True:
+        await asyncio.sleep(max(settings.scheduled_worker_seconds, 10))
+        db = SessionLocal()
+        try:
+            rides = dispatch_due_scheduled_rides(db)
+            for ride in rides:
+                await manager.send_user(ride.client_id, {"type": "ride_update", "ride_id": ride.id, "status": ride.status.value})
+                if ride.driver_id:
+                    await manager.send_user(ride.driver_id, {"type": "ride_update", "ride_id": ride.id, "status": ride.status.value})
+        except Exception:
+            db.rollback()
+            logger.exception("Error en el despachador de viajes programados")
+        finally:
+            db.close()
+
+
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": settings.app_name, "version": "2.0.0"}
+    return {"status": "ok", "service": settings.app_name, "version": "3.0.0"}
 
 
 @app.post("/api/auth/register", response_model=TokenResponse, status_code=201)
@@ -293,6 +415,8 @@ def set_online(
     user: User = Depends(require_role(UserRole.DRIVER)),
     db: Session = Depends(get_db),
 ):
+    if payload.is_online and (not user.driver_profile or not user.driver_profile.is_verified):
+        raise HTTPException(status_code=403, detail="Tu expediente debe estar verificado antes de operar")
     user.is_online = payload.is_online
     assigned = None
     if payload.is_online:
@@ -355,10 +479,16 @@ def ride_estimate(payload: RideEstimateRequest, _: User = Depends(get_current_us
         payload.destination_lat,
         payload.destination_lng,
     )
+    scheduled_for = normalize_scheduled_time(payload.scheduled_for)
+    is_future_scheduled = bool(
+        scheduled_for and scheduled_for > datetime.utcnow() + timedelta(minutes=settings.scheduled_dispatch_lead_minutes)
+    )
+    surge = 1.0 if is_future_scheduled else current_surge_multiplier(db)
     return {
         "distance_km": route.distance_km,
-        "estimated_fare": fare.fare,
+        "estimated_fare": round(fare.fare * surge, 2),
         "estimated_minutes": route.duration_minutes,
+        "surge_multiplier": surge,
         "origin_zone": fare.origin_zone,
         "destination_zone": fare.destination_zone,
         "fare_type": fare.fare_type,
@@ -374,7 +504,28 @@ def create_ride(
     user: User = Depends(require_role(UserRole.CLIENT)),
     db: Session = Depends(get_db),
 ):
-    if db.scalar(select(Ride).where(active_ride_query(user))):
+    scheduled_for = normalize_scheduled_time(payload.scheduled_for)
+    dispatch_cutoff = datetime.utcnow() + timedelta(minutes=settings.scheduled_dispatch_lead_minutes)
+    if scheduled_for and scheduled_for <= dispatch_cutoff:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Un viaje programado debe reservarse con al menos {settings.scheduled_dispatch_lead_minutes} minutos de anticipación",
+        )
+    is_future_scheduled = scheduled_for is not None
+
+    if payload.payment_method == PaymentMethod.CARD and not settings.card_payments_enabled:
+        raise HTTPException(status_code=409, detail="Pagos con tarjeta todavía no están configurados; usa efectivo o transferencia")
+
+    if is_future_scheduled:
+        future_count = db.scalar(
+            select(func.count()).select_from(Ride).where(
+                Ride.client_id == user.id,
+                Ride.status == RideStatus.SCHEDULED,
+            )
+        ) or 0
+        if future_count >= 5:
+            raise HTTPException(status_code=409, detail="Máximo 5 viajes programados pendientes")
+    elif db.scalar(select(Ride).where(active_ride_query(user))):
         raise HTTPException(status_code=409, detail="Ya tienes un viaje activo")
 
     route = get_route(payload.origin_lat, payload.origin_lng, payload.destination_lat, payload.destination_lng)
@@ -386,6 +537,8 @@ def create_ride(
         payload.destination_lat,
         payload.destination_lng,
     )
+    surge = 1.0 if is_future_scheduled else current_surge_multiplier(db)
+    estimated_fare = round(fare.fare * surge, 2)
     ride = Ride(
         client_id=user.id,
         origin_lat=payload.origin_lat,
@@ -394,24 +547,34 @@ def create_ride(
         destination_lat=payload.destination_lat,
         destination_lng=payload.destination_lng,
         destination_address=payload.destination_address,
+        status=RideStatus.SCHEDULED if is_future_scheduled else RideStatus.REQUESTED,
         distance_km=route.distance_km,
         estimated_minutes=route.duration_minutes,
-        estimated_fare=fare.fare,
+        estimated_fare=estimated_fare,
+        surge_multiplier=surge,
         origin_zone=fare.origin_zone,
         destination_zone=fare.destination_zone,
         fare_type=fare.fare_type,
         routing_source=route.source,
         route_geometry=json.dumps(route.points),
+        payment_method=payload.payment_method,
+        scheduled_for=scheduled_for,
+        passenger_count=payload.passenger_count,
+        trip_notes=payload.trip_notes,
+        share_token=secrets.token_urlsafe(24),
     )
     db.add(ride)
     try:
         db.flush()
-        add_event(db, ride.id, "REQUESTED", user.id)
-        auto_assign_ride(db, ride)
+        if is_future_scheduled:
+            add_event(db, ride.id, "SCHEDULED", user.id, f"Programado para {scheduled_for.isoformat()}")
+        else:
+            add_event(db, ride.id, "REQUESTED", user.id)
+            auto_assign_ride(db, ride)
         db.commit()
     except IntegrityError:
         db.rollback()
-        raise HTTPException(status_code=409, detail="No fue posible asignar el viaje; intenta nuevamente")
+        raise HTTPException(status_code=409, detail="No fue posible crear o asignar el viaje; intenta nuevamente")
 
     result = get_ride_or_404(db, ride.id)
     queue_ride_notifications(background_tasks, result)
@@ -466,6 +629,9 @@ def accept_ride(
 ):
     if not user.is_online:
         raise HTTPException(status_code=409, detail="Debes estar en línea para aceptar viajes")
+    profile = db.scalar(select(DriverProfile).where(DriverProfile.user_id == user.id))
+    if profile is None or not profile.is_verified:
+        raise HTTPException(status_code=403, detail="Tu expediente debe estar verificado antes de aceptar viajes")
 
     db.scalar(select(User).where(User.id == user.id).with_for_update())
     if driver_has_active_ride(db, user.id):
@@ -528,7 +694,19 @@ def complete_ride(
     ride.status = RideStatus.COMPLETED
     ride.completed_at = datetime.utcnow()
     ride.final_fare = ride.estimated_fare
+    ride.platform_fee = round(ride.final_fare * settings.platform_commission_rate, 2)
+    ride.driver_payout = round(ride.final_fare - ride.platform_fee, 2)
     add_event(db, ride.id, "COMPLETED", user.id)
+    if db.scalar(select(PaymentRecord).where(PaymentRecord.ride_id == ride.id)) is None:
+        db.add(
+            PaymentRecord(
+                ride_id=ride.id,
+                method=ride.payment_method,
+                status=PaymentStatus.PENDING,
+                amount_mxn=ride.final_fare,
+                provider="manual" if ride.payment_method != PaymentMethod.CARD else settings.payments_mode,
+            )
+        )
     db.commit()
     result = get_ride_or_404(db, ride.id)
     queue_ride_notifications(background_tasks, result)
@@ -549,7 +727,7 @@ def cancel_ride(
         raise HTTPException(status_code=403, detail="Este viaje no te pertenece")
     if user.role == UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="El administrador no cancela viajes desde este endpoint")
-    if ride.status not in [RideStatus.REQUESTED, RideStatus.ACCEPTED]:
+    if ride.status not in [RideStatus.SCHEDULED, RideStatus.REQUESTED, RideStatus.ACCEPTED]:
         raise HTTPException(status_code=409, detail="Este viaje ya no se puede cancelar")
     ride.status = RideStatus.CANCELLED
     ride.cancelled_at = datetime.utcnow()
@@ -575,6 +753,10 @@ def admin_summary(_: User = Depends(require_role(UserRole.ADMIN)), db: Session =
     gross = db.scalar(
         select(func.coalesce(func.sum(func.coalesce(Ride.final_fare, Ride.estimated_fare)), 0.0)).where(Ride.status == RideStatus.COMPLETED)
     ) or 0.0
+    scheduled = db.scalar(select(func.count()).select_from(Ride).where(Ride.status == RideStatus.SCHEDULED)) or 0
+    open_emergencies = db.scalar(
+        select(func.count()).select_from(EmergencyEvent).where(EmergencyEvent.status != EmergencyStatus.RESOLVED)
+    ) or 0
     return {
         "users": users,
         "clients": clients,
@@ -585,6 +767,8 @@ def admin_summary(_: User = Depends(require_role(UserRole.ADMIN)), db: Session =
         "rides_active": rides_active,
         "rides_completed": completed,
         "gross_bookings_mxn": round(float(gross), 2),
+        "scheduled_rides": scheduled,
+        "open_emergencies": open_emergencies,
     }
 
 

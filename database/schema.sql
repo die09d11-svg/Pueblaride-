@@ -1,6 +1,14 @@
--- Puebla Ride v2: esquema de referencia. SQLAlchemy crea estas tablas automáticamente en una base nueva.
+-- Puebla Ride v3: esquema de referencia PostgreSQL.
+-- En una base nueva SQLAlchemy crea las tablas automáticamente al iniciar la API.
+CREATE EXTENSION IF NOT EXISTS postgis;
 CREATE TYPE user_role AS ENUM ('CLIENT', 'DRIVER', 'ADMIN');
-CREATE TYPE ride_status AS ENUM ('REQUESTED', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED');
+CREATE TYPE ride_status AS ENUM ('SCHEDULED', 'REQUESTED', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED');
+CREATE TYPE payment_method AS ENUM ('CASH', 'TRANSFER', 'CARD');
+CREATE TYPE payment_status AS ENUM ('PENDING', 'PAID', 'FAILED', 'REFUNDED');
+CREATE TYPE document_status AS ENUM ('PENDING', 'VERIFIED', 'REJECTED');
+CREATE TYPE emergency_status AS ENUM ('OPEN', 'ACKNOWLEDGED', 'RESOLVED');
+CREATE TYPE payment_record_method AS ENUM ('CASH', 'TRANSFER', 'CARD');
+CREATE TYPE payment_record_status AS ENUM ('PENDING', 'PAID', 'FAILED', 'REFUNDED');
 
 CREATE TABLE users (
     id SERIAL PRIMARY KEY,
@@ -34,6 +42,10 @@ CREATE TABLE user_locations (
     updated_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
+CREATE INDEX ix_user_locations_geography
+ON user_locations USING GIST
+((ST_SetSRID(ST_MakePoint(lng, lat), 4326)::geography));
+
 CREATE TABLE service_areas (
     id SERIAL PRIMARY KEY,
     name VARCHAR(100) UNIQUE NOT NULL,
@@ -62,12 +74,21 @@ CREATE TABLE rides (
     estimated_minutes INTEGER NOT NULL DEFAULT 0,
     estimated_fare DOUBLE PRECISION NOT NULL,
     final_fare DOUBLE PRECISION,
+    platform_fee DOUBLE PRECISION,
+    driver_payout DOUBLE PRECISION,
+    surge_multiplier DOUBLE PRECISION NOT NULL DEFAULT 1.0,
     origin_zone VARCHAR(100) NOT NULL,
     destination_zone VARCHAR(100) NOT NULL,
     fare_type VARCHAR(30) NOT NULL,
     routing_source VARCHAR(30) NOT NULL,
     route_geometry TEXT,
     assigned_by VARCHAR(30),
+    payment_method payment_method NOT NULL DEFAULT 'CASH',
+    payment_status payment_status NOT NULL DEFAULT 'PENDING',
+    scheduled_for TIMESTAMP,
+    passenger_count INTEGER NOT NULL DEFAULT 1,
+    trip_notes VARCHAR(500),
+    share_token VARCHAR(64) UNIQUE,
     created_at TIMESTAMP NOT NULL DEFAULT NOW(),
     accepted_at TIMESTAMP,
     started_at TIMESTAMP,
@@ -93,12 +114,83 @@ CREATE TABLE ride_events (
     created_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE emergency_contacts (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name VARCHAR(120) NOT NULL,
+    phone VARCHAR(30) NOT NULL,
+    relationship_name VARCHAR(80),
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_emergency_contact_user_phone UNIQUE(user_id, phone)
+);
+
+CREATE TABLE emergency_events (
+    id SERIAL PRIMARY KEY,
+    ride_id INTEGER NOT NULL REFERENCES rides(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    lat DOUBLE PRECISION,
+    lng DOUBLE PRECISION,
+    status emergency_status NOT NULL DEFAULT 'OPEN',
+    note VARCHAR(255),
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    resolved_at TIMESTAMP
+);
+
+CREATE TABLE ratings (
+    id SERIAL PRIMARY KEY,
+    ride_id INTEGER NOT NULL REFERENCES rides(id) ON DELETE CASCADE,
+    author_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    target_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 5),
+    comment VARCHAR(500),
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_rating_ride_author UNIQUE(ride_id, author_id)
+);
+
+CREATE TABLE chat_messages (
+    id SERIAL PRIMARY KEY,
+    ride_id INTEGER NOT NULL REFERENCES rides(id) ON DELETE CASCADE,
+    sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    body VARCHAR(1000) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE driver_documents (
+    id SERIAL PRIMARY KEY,
+    driver_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    document_type VARCHAR(50) NOT NULL,
+    original_name VARCHAR(255) NOT NULL,
+    stored_name VARCHAR(255) NOT NULL,
+    content_type VARCHAR(120) NOT NULL,
+    status document_status NOT NULL DEFAULT 'PENDING',
+    review_note VARCHAR(255),
+    uploaded_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    reviewed_at TIMESTAMP,
+    CONSTRAINT uq_driver_document_type UNIQUE(driver_id, document_type)
+);
+
+CREATE TABLE payment_records (
+    id SERIAL PRIMARY KEY,
+    ride_id INTEGER UNIQUE NOT NULL REFERENCES rides(id) ON DELETE CASCADE,
+    method payment_record_method NOT NULL,
+    status payment_record_status NOT NULL DEFAULT 'PENDING',
+    amount_mxn DOUBLE PRECISION NOT NULL,
+    provider VARCHAR(50) NOT NULL DEFAULT 'manual',
+    provider_reference VARCHAR(120),
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    paid_at TIMESTAMP
+);
+
 CREATE INDEX ix_users_email ON users(email);
 CREATE INDEX ix_rides_client_id ON rides(client_id);
 CREATE INDEX ix_rides_driver_id ON rides(driver_id);
 CREATE INDEX ix_rides_status ON rides(status);
+CREATE INDEX ix_rides_scheduled_for ON rides(scheduled_for);
 CREATE INDEX ix_location_pings_ride_id ON location_pings(ride_id);
 CREATE INDEX ix_ride_events_ride_id ON ride_events(ride_id);
+CREATE INDEX ix_emergency_events_ride_id ON emergency_events(ride_id);
+CREATE INDEX ix_chat_messages_ride_id ON chat_messages(ride_id);
+CREATE INDEX ix_driver_documents_driver_id ON driver_documents(driver_id);
 CREATE UNIQUE INDEX uq_active_driver_ride ON rides(driver_id)
     WHERE driver_id IS NOT NULL AND status IN ('ACCEPTED','IN_PROGRESS');
 CREATE UNIQUE INDEX uq_active_client_ride ON rides(client_id)

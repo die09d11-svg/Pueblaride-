@@ -1,12 +1,12 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgis/postgis:16-3.5-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-puebla_ride}
       POSTGRES_USER: ${POSTGRES_USER:-puebla_ride}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-puebla_ride_local_password}
     volumes:
-      - postgres_data_v2:/var/lib/postgresql/data
+      - postgres_data_v3:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-puebla_ride} -d ${POSTGRES_DB:-puebla_ride}"]
       interval: 5s
@@ -14,20 +14,43 @@ services:
       retries: 12
     restart: unless-stopped
 
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   backend:
     build: ./backend
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-puebla_ride}:${POSTGRES_PASSWORD:-puebla_ride_local_password}@postgres:5432/${POSTGRES_DB:-puebla_ride}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       SECRET_KEY: ${SECRET_KEY:-dev-secret-change-before-production}
       DEMO_DATA: ${DEMO_DATA:-true}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost,http://127.0.0.1}
       ROUTING_URL: ${ROUTING_URL:-https://router.project-osrm.org}
       ROUTING_TIMEOUT_SECONDS: ${ROUTING_TIMEOUT_SECONDS:-5}
+      GEOCODING_URL: ${GEOCODING_URL:-https://nominatim.openstreetmap.org}
+      GEOCODING_TIMEOUT_SECONDS: ${GEOCODING_TIMEOUT_SECONDS:-5}
+      GEOCODING_USER_AGENT: ${GEOCODING_USER_AGENT:-PueblaRide/3.0}
       AUTO_ASSIGN_RADIUS_KM: ${AUTO_ASSIGN_RADIUS_KM:-35}
       INTERCITY_PER_KM_MXN: ${INTERCITY_PER_KM_MXN:-12.5}
       INTERCITY_MINIMUM_FARE_MXN: ${INTERCITY_MINIMUM_FARE_MXN:-90}
+      SCHEDULED_DISPATCH_LEAD_MINUTES: ${SCHEDULED_DISPATCH_LEAD_MINUTES:-20}
+      PLATFORM_COMMISSION_RATE: ${PLATFORM_COMMISSION_RATE:-0.12}
+      PAYMENTS_MODE: ${PAYMENTS_MODE:-manual}
+      CARD_PAYMENTS_ENABLED: ${CARD_PAYMENTS_ENABLED:-false}
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - driver_uploads_v3:/app/uploads
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/health"]
@@ -46,4 +69,5 @@ services:
     restart: unless-stopped
 
 volumes:
-  postgres_data_v2:
+  postgres_data_v3:
+  driver_uploads_v3:

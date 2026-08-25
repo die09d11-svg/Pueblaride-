@@ -1,67 +1,119 @@
-# Puebla Ride v2
+# Puebla Ride v3
 
-Aplicación full-stack de transporte privado tipo Uber/DiDi enfocada en Puebla capital y operación intermunicipal/provincial. Esta segunda etapa agrega ruteo vial, asignación automática, WebSockets, telemetría SQL, tarifas por zona, historial visible y centro administrativo.
+Aplicación full-stack tipo Uber/DiDi enfocada en Puebla capital, municipios y recorridos intermunicipales. Esta etapa convierte el prototipo web en una **PWA instalable** y añade funciones operativas necesarias para una prueba de campo controlada: direcciones, viajes programados, pagos manuales, comisión, seguridad, chat, calificaciones, expediente documental y despliegue HTTPS.
 
-## Qué incluye esta versión
+> **Alcance real:** es una plataforma funcional para desarrollo, demostración y piloto controlado. Antes de transportar pasajeros de forma comercial deben resolverse regulación, seguros, privacidad, contratos, soporte 24/7, pagos reales, infraestructura con SLA y revisión profesional de seguridad.
+
+## Novedades de v3
+
+### Aplicación instalable
+- PWA con `manifest.webmanifest` y Service Worker.
+- Instalable desde Chrome/Edge/Android y compatible con “Añadir a pantalla de inicio” en navegadores compatibles.
+- Diseño responsive para cliente, chofer y administración.
+- En producción se sirve por HTTPS mediante Caddy.
 
 ### Cliente
-- Registro e inicio de sesión JWT.
-- Mapa OpenStreetMap + Leaflet.
-- Ubicación GPS y selección manual de origen/destino.
-- Ruta por calles mediante OSRM cuando está disponible.
-- Respaldo automático Haversine si OSRM no responde.
-- Distancia y tiempo estimados.
-- Tarifas locales e intermunicipales.
-- Asignación automática del chofer libre más cercano.
-- Seguimiento de la ubicación del chofer por WebSocket.
-- Cancelación antes de iniciar.
-- Historial de viajes en la interfaz.
+- Búsqueda textual de origen/destino mediante geocodificación configurable.
+- Selección alternativa directamente en el mapa.
+- GPS del dispositivo.
+- Viaje inmediato o **viaje programado**.
+- Hasta 5 viajes programados pendientes por cliente.
+- Número de pasajeros y notas al chofer.
+- Efectivo o transferencia manual; tarjeta queda bloqueada hasta configurar un proveedor real.
+- Tarifa local/intermunicipal y multiplicador de demanda moderado.
+- Seguimiento del chofer.
+- Chat cliente ↔ chofer.
+- Compartir viaje mediante enlace público limitado.
+- Contactos de confianza.
+- SOS interno con GPS y registro de auditoría.
+- Historial, estado de pago y calificación posterior.
 
 ### Chofer
-- Registro con vehículo, placa y licencia.
-- Estado conectado/desconectado.
-- GPS con `watchPosition`.
-- Asignación automática de solicitudes cercanas.
-- Bandeja manual para solicitudes que hayan quedado sin asignación.
-- Datos del cliente, ruta vial y tarifa.
-- Iniciar/finalizar/cancelar viaje.
-- Historial de viajes.
-- Indicador de verificación administrativa y calificación base.
+- Registro de vehículo, placa y licencia.
+- Expediente documental: identificación, licencia, tarjeta de circulación, seguro y fotografía.
+- Un chofer nuevo **no puede ponerse en línea hasta estar verificado**.
+- GPS continuo y recepción automática de solicitudes.
+- Chat y llamada mediante enlace `tel:` del dispositivo.
+- Inicio/finalización/cancelación.
+- Confirmación de cobros manuales.
+- Desglose de comisión y neto del chofer.
+- Historial y calificación del cliente.
 
 ### Administración
-- Cuenta ADMIN separada.
-- KPIs: usuarios, choferes, conectados, viajes activos/completados y reservas brutas.
-- Lista de choferes y verificación/revocación.
-- Lista de viajes recientes.
-- Editor de tarifas y radio de operación por zona.
+- Métricas generales.
+- Viajes activos, programados y completados.
+- Alertas SOS abiertas/atendidas/resueltas.
+- Verificación manual de choferes.
+- Revisión documental individual.
+- Descarga autenticada de documentos.
+- Editor de tarifas por zona.
+- Estado de pagos y viajes.
 
-### Backend / SQL
-- FastAPI.
-- PostgreSQL 16.
-- JWT.
-- WebSocket autenticado.
-- `location_pings` para telemetría del viaje.
-- `ride_events` para auditoría operacional.
-- índices parciales únicos para impedir dos viajes activos simultáneos por cliente/chofer.
-- asignación con bloqueo de filas (`SELECT ... FOR UPDATE`).
+### Backend
+- FastAPI + JWT HS256.
+- PostgreSQL 16 + PostGIS 3.5 para consultas de proximidad.
+- Redis 8 Pub/Sub para distribuir eventos WebSocket entre instancias.
+- WebSockets autenticados.
+- Bloqueos SQL para evitar doble asignación.
+- Despachador periódico de viajes programados.
+- Ruteo OSRM configurable con fallback geográfico.
+- Geocodificación Nominatim configurable.
+- PBKDF2-HMAC-SHA256 para contraseñas.
+- Archivos de chofer fuera del frontend y accesibles sólo por administración autenticada.
 
-## Zonas precargadas
+## Arquitectura
 
-Las zonas de v2 son **zonas operativas configurables alrededor de cabeceras**, no límites municipales oficiales. Se incluyen Puebla, Cholula, Atlixco, Tehuacán, Teziutlán, Huauchinango, Zacatlán, Izúcar de Matamoros, San Martín Texmelucan, Acatlán de Osorio y Tepexi de Rodríguez.
-
-El administrador puede cambiar radio y tarifas desde la propia aplicación.
-
-## Ejecutar en Windows, macOS o Linux
-
-Requisito: Docker Desktop (o Docker Engine + Compose).
-
-Desde la carpeta raíz:
-
-```powershell
-docker compose up --build
+```text
+                         TELÉFONO
+                 ┌─────────────────────┐
+                 │ Puebla Ride PWA     │
+                 │ Cliente / Chofer    │
+                 └─────────┬───────────┘
+                           │ HTTPS / WSS
+                           ▼
+                  ┌───────────────────┐
+                  │ Caddy (producción)│
+                  │ TLS automático    │
+                  └─────────┬─────────┘
+                            ▼
+                  ┌───────────────────┐
+                  │ Nginx + React     │
+                  └──────┬───────┬────┘
+                         │ /api  │ /ws
+                         ▼       ▼
+                    ┌────────────────┐
+                    │ FastAPI        │
+                    │ matching       │
+                    │ pricing        │
+                    │ scheduling     │
+                    │ seguridad      │
+                    └───────┬────────┘
+                            │
+          ┌─────────────────┼─────────────────┐
+          ▼                 ▼                 ▼
+   ┌──────────────┐  ┌────────────┐   ┌─────────────┐
+   │PostgreSQL +  │  │ Redis      │   │ OSRM /      │
+   │PostGIS       │  │ Pub/Sub    │   │ geocodificador│
+   └──────────────┘  └────────────┘   └─────────────┘
 ```
 
-En Windows también puedes ejecutar:
+## ¿Docker sigue siendo buena opción?
+
+**Sí, para el servidor.** El cliente final no instala Docker: instala/abre la PWA. Docker encapsula FastAPI, PostgreSQL, Nginx y el proxy HTTPS, por lo que el entorno de desarrollo y el de un VPS se mantienen reproducibles.
+
+Para un primer piloto, un único servidor Linux con Docker Compose es una arquitectura razonable. V3 ya incorpora Redis Pub/Sub para que las notificaciones WebSocket no dependan de una sola instancia y PostGIS para que la búsqueda del chofer cercano se ejecute en SQL. Al crecer, conviene mover PostgreSQL/PostGIS y documentos a servicios administrados/compartidos, separar el scheduler y dimensionar las réplicas según métricas reales.
+
+**PWA vs. app nativa:** esta PWA sirve para instalar y probar el producto en teléfonos sin mantener dos apps todavía. Para una operación comercial tipo Uber/DiDi, donde el chofer debe reportar GPS y recibir eventos de forma fiable aun con la pantalla bloqueada o la app en segundo plano, la siguiente evolución recomendable es un cliente móvil nativo/cross-platform (por ejemplo React Native o Flutter). El backend, PostgreSQL/PostGIS, Redis y Docker se conservan; sólo cambia la capa móvil.
+
+## Arranque local
+
+Requisito: Docker Desktop en Windows/macOS o Docker Engine + Compose en Linux.
+
+```powershell
+docker compose up --build -d
+```
+
+En Windows también:
 
 ```powershell
 .\START_WINDOWS.ps1
@@ -73,6 +125,12 @@ Abrir:
 http://localhost:8080
 ```
 
+Swagger:
+
+```text
+http://localhost:8080/docs
+```
+
 ## Cuentas demo
 
 Cliente:
@@ -82,14 +140,14 @@ cliente@demo.mx
 Demo1234
 ```
 
-Chofer 1:
+Chofer Puebla:
 
 ```text
 chofer@demo.mx
 Demo1234
 ```
 
-Chofer 2:
+Chofer provincia:
 
 ```text
 chofer2@demo.mx
@@ -103,72 +161,125 @@ admin@demo.mx
 Admin1234
 ```
 
-## Prueba completa recomendada
+## Prueba funcional sugerida
 
-1. Abre una sesión como chofer y permite ubicación.
-2. Déjalo **En línea**.
-3. Abre otra ventana/perfil de navegador como cliente.
-4. Selecciona origen y destino.
-5. Espera la estimación: debe mostrar km, minutos, zona, tipo de tarifa y si la ruta proviene de OSRM o del respaldo.
-6. Solicita el viaje.
-7. Si existe un chofer libre dentro de `AUTO_ASSIGN_RADIUS_KM`, quedará asignado automáticamente.
-8. Mueve uno de los dispositivos: la contraparte recibe eventos WebSocket y refresca la posición.
-9. El chofer inicia y finaliza.
-10. Ambos perfiles muestran el viaje en Historial y el administrador lo ve en su panel.
+1. Inicia sesión como chofer en un teléfono/perfil de navegador y permite GPS.
+2. Inicia sesión como cliente en otro dispositivo/perfil.
+3. Busca una dirección o selecciona puntos en el mapa.
+4. Solicita un viaje inmediato.
+5. El chofer verificado más cercano se asigna automáticamente.
+6. Prueba el chat desde ambos lados.
+7. Desde Seguridad, genera una alerta SOS de prueba y revisa Administración → Alertas.
+8. Comparte el enlace del viaje en una ventana privada: debe mostrar seguimiento limitado sin exponer teléfonos.
+9. El chofer inicia y finaliza el viaje.
+10. El chofer confirma el pago manual desde Historial.
+11. Cliente y chofer pueden calificarse.
+12. Programa otro viaje con al menos una hora de anticipación y comprueba Programados.
 
-## Arquitectura
+## Viajes programados
+
+Un viaje con hora futura queda en `SCHEDULED`. El backend revisa periódicamente los viajes y los libera al despacho `SCHEDULED_DISPATCH_LEAD_MINUTES` minutos antes.
 
 ```text
-                 ┌──────────────────────┐
-                 │ Browser / PWA future │
-                 └──────────┬───────────┘
-                            │ HTTP + WS
-                            ▼
-                 ┌──────────────────────┐
-                 │ Nginx + React/Vite   │
-                 └──────────┬───────────┘
-                            │ /api /ws
-                            ▼
-                 ┌──────────────────────┐
-                 │ FastAPI              │
-                 │ matching / pricing   │
-                 │ routing / realtime   │
-                 └───────┬──────┬───────┘
-                         │      │
-                         │      └────────────► OSRM configurable
-                         ▼
-                 ┌──────────────────────┐
-                 │ PostgreSQL 16        │
-                 └──────────────────────┘
+SCHEDULED
+   │
+   │ ventana de despacho
+   ▼
+REQUESTED
+   │
+   ├── asignación automática ──► ACCEPTED
+   │
+   └── espera chofer
 ```
 
-## Ruteo
+La programación está preparada para el piloto en una instancia de FastAPI. Los bloqueos de base reducen carreras, pero antes de operar con varias réplicas debe extraerse el scheduler a un worker/cola único para simplificar la operación distribuida.
 
-Por defecto:
+## Pagos
+
+V3 implementa el ciclo contable y operativo:
+
+- `CASH`: efectivo.
+- `TRANSFER`: transferencia confirmada manualmente.
+- `CARD`: definido en el modelo, pero deshabilitado por defecto.
+- `payment_records`: registro del cobro.
+- `payment_status`: `PENDING`, `PAID`, `FAILED`, `REFUNDED`.
+- comisión de plataforma configurable.
+
+Al finalizar:
+
+```text
+platform_fee = final_fare × PLATFORM_COMMISSION_RATE
+driver_payout = final_fare - platform_fee
+```
+
+No se almacenan números de tarjeta. Para tarjetas reales debe integrarse un PSP (por ejemplo uno disponible para la empresa) usando tokenización/checkout alojado y webhooks; nunca deben guardarse PAN/CVV en esta aplicación.
+
+## Seguridad y SOS
+
+El botón SOS:
+
+- registra usuario, viaje, hora y ubicación disponible;
+- crea un evento de auditoría;
+- envía evento WebSocket a la contraparte y administradores conectados;
+- aparece en el panel administrativo.
+
+**No llama automáticamente a emergencias ni garantiza respuesta externa.** Esa integración requiere telefonía/proveedor y procedimientos operativos formales.
+
+## Documentos del chofer
+
+Tipos incluidos:
+
+```text
+INE
+LICENSE
+VEHICLE_CARD
+INSURANCE
+PHOTO
+```
+
+Formatos permitidos: PDF, JPG, PNG y WEBP. Límite predeterminado: 8 MB.
+
+Cuando un chofer sube/reemplaza INE, licencia o tarjeta de circulación, su verificación se revoca hasta nueva revisión. El archivo no se expone mediante una URL pública; el administrador lo descarga desde un endpoint autenticado.
+
+En producción seria conviene reemplazar el volumen local por almacenamiento de objetos privado con cifrado, retención y URLs temporales.
+
+## Mapas, ruteo y geocodificación
+
+Desarrollo:
 
 ```env
 ROUTING_URL=https://router.project-osrm.org
+GEOCODING_URL=https://nominatim.openstreetmap.org
 ```
 
-Ese servidor público es útil para desarrollo y demostración, pero **no debe considerarse infraestructura comercial con SLA**. La aplicación tiene fallback si falla. Para producción se debe apuntar `ROUTING_URL` a un OSRM/Valhalla propio o a un proveedor con contrato.
+Los endpoints públicos de demostración **no son infraestructura comercial con SLA**. Para un despliegue real usa un servicio contratado o una instancia propia respetando licencias, políticas de uso y atribución.
 
-## Tarifas
+## Zonas precargadas
 
-Dentro de una misma zona:
+Puebla, Cholula, Atlixco, Tehuacán, Teziutlán, Huauchinango, Zacatlán, Izúcar de Matamoros, San Martín Texmelucan, Acatlán de Osorio y Tepexi de Rodríguez.
 
-```text
-max(tarifa_mínima, banderazo + distancia_km × precio_por_km)
+Son zonas operativas radiales configurables; no polígonos municipales oficiales.
+
+En PostgreSQL, el matching automático usa PostGIS (`ST_DWithin`/`ST_Distance`) y un índice GiST sobre la ubicación del chofer. Las pruebas con SQLite conservan Haversine como fallback portable.
+
+## Producción en un VPS con dominio y HTTPS
+
+1. Compra/configura un dominio y apunta un registro A/AAAA al servidor.
+2. Instala Docker Engine y Docker Compose.
+3. Copia el repositorio al servidor.
+4. Crea `.env.prod` a partir de `.env.prod.example`.
+5. Usa secretos fuertes y `DEMO_DATA=false` (ya fijado en el compose de producción).
+6. Ejecuta:
+
+```bash
+docker compose --env-file .env.prod -f docker-compose.prod.yml up --build -d
 ```
 
-Entre zonas distintas o fuera de una zona:
+Caddy publica 80/443 y administra TLS; PostgreSQL/PostGIS, Redis, FastAPI y Nginx permanecen en la red interna de Docker.
 
-```text
-max(mínimo_intermunicipal, recargo + distancia_km × precio_intermunicipal_km)
-```
+Consulta `PRODUCTION_DEPLOY.md` para el procedimiento detallado.
 
-Los valores de cada zona se almacenan en PostgreSQL y se editan desde Administración.
-
-## Variables importantes
+## Variables principales
 
 ```env
 POSTGRES_DB=puebla_ride
@@ -179,87 +290,107 @@ DEMO_DATA=true
 APP_PORT=8080
 CORS_ORIGINS=http://localhost,http://127.0.0.1
 ROUTING_URL=https://router.project-osrm.org
-ROUTING_TIMEOUT_SECONDS=5
+GEOCODING_URL=https://nominatim.openstreetmap.org
+REDIS_URL=redis://redis:6379/0
 AUTO_ASSIGN_RADIUS_KM=35
 INTERCITY_PER_KM_MXN=12.5
 INTERCITY_MINIMUM_FARE_MXN=90
+SCHEDULED_DISPATCH_LEAD_MINUTES=20
+PLATFORM_COMMISSION_RATE=0.12
+PAYMENTS_MODE=manual
+CARD_PAYMENTS_ENABLED=false
 ```
 
-## Docker y actualización desde v1
+## Persistencia v3
 
-V2 usa el volumen `postgres_data_v2` para no arrancar accidentalmente sobre el esquema de la etapa 1. Esto hace que el ZIP sea reproducible incluso si ya probaste la versión anterior en la misma computadora.
+V3 utiliza volúmenes nuevos:
 
-Para reiniciar completamente v2:
+```text
+postgres_data_v3
+driver_uploads_v3
+```
+
+Esto evita que un esquema v2 impida crear las nuevas columnas mediante `create_all`.
+
+Reinicio completo de pruebas:
 
 ```powershell
 docker compose down -v
-docker compose up --build
+docker compose up --build -d
 ```
 
-## Endpoints principales
+## Endpoints nuevos de etapa 3
 
 ```text
-POST /api/auth/register
-POST /api/auth/login
-GET  /api/auth/me
-PUT  /api/location
-PUT  /api/driver/online
-GET  /api/drivers/nearby
-GET  /api/service-areas
-POST /api/rides/estimate
-POST /api/rides
-GET  /api/rides/current
-GET  /api/rides/history
-GET  /api/rides/available
-POST /api/rides/{id}/accept
-POST /api/rides/{id}/start
-POST /api/rides/{id}/complete
-POST /api/rides/{id}/cancel
-GET  /api/admin/summary
-GET  /api/admin/users
-GET  /api/admin/rides
-PUT  /api/admin/drivers/{id}/verify
-PUT  /api/admin/service-areas/{id}
-WS   /ws?token=<JWT>
+GET    /api/geocode/search?q=...
+GET    /api/payments/config
+GET    /api/emergency-contacts
+POST   /api/emergency-contacts
+DELETE /api/emergency-contacts/{id}
+POST   /api/rides/{id}/sos
+GET    /api/rides/{id}/messages
+POST   /api/rides/{id}/messages
+POST   /api/rides/{id}/rating
+GET    /api/rides/scheduled
+POST   /api/rides/{id}/payment/confirm
+GET    /api/driver/documents
+POST   /api/driver/documents/{type}
+GET    /api/admin/documents
+GET    /api/admin/documents/{id}/file
+PUT    /api/admin/documents/{id}
+GET    /api/admin/emergencies
+PUT    /api/admin/emergencies/{id}
+GET    /api/public/rides/share/{token}
 ```
 
-Swagger:
+Los endpoints de v1/v2 permanecen disponibles.
 
-```text
-http://localhost:8080/docs
+## Validaciones realizadas en esta entrega
+
+- compilación de sintaxis Python;
+- 4 pruebas unitarias existentes;
+- prueba integral con base temporal:
+  - autenticación;
+  - viaje programado;
+  - viaje inmediato y asignación;
+  - chat;
+  - SOS;
+  - inicio/finalización;
+  - comisión y neto;
+  - confirmación de pago;
+  - calificación;
+  - seguimiento público;
+  - subida y revisión documental;
+  - KPIs administrativos;
+  - cancelación de viaje programado;
+- sintaxis JSX/JavaScript comprobada con TypeScript `tsc`;
+- YAML y JSON validados;
+- WebSocket cliente/chofer validado con actualización GPS;
+- configuración Redis/PostGIS revisada estáticamente.
+
+El entorno de construcción de esta entrega no dispone del motor Docker y no permitió descargar dependencias NPM, por lo que **no se afirma** que el `docker compose up --build` haya sido ejecutado aquí. Esa es la prueba final a realizar en una máquina con Docker/Internet.
+
+## Antes de una operación pública real
+
+Prioridades restantes:
+
+1. proveedor real de pagos y conciliación;
+2. OSRM/Valhalla/geocoder con SLA o autohospedado;
+3. notificaciones push y recuperación de cuenta;
+4. almacenamiento privado de documentos en objeto/S3 compatible;
+5. backups externos y restauración probada;
+6. logs, métricas y alertas;
+7. rate limiting, WAF y pruebas de seguridad;
+8. scheduler externo al escalar API (Redis Pub/Sub ya está incluido);
+9. migraciones Alembic en lugar de depender de `create_all`;
+10. políticas de privacidad, términos, seguros y revisión regulatoria/fiscal aplicable;
+11. centro de soporte y protocolo de incidentes;
+12. publicación nativa en Play Store/App Store si se desea distribución de tienda.
+
+## Git
+
+La etapa 3 debe aparecer como un tercer commit sobre los dos anteriores. Consulta:
+
+```bash
+git log --oneline --decorate
 ```
-
-## Qué sigue antes de operación comercial real
-
-Esta versión ya cubre el núcleo técnico de despacho, pero no debe ponerse a cobrar viajes reales sin una fase adicional de producción. Los siguientes bloques son prioritarios:
-
-- pagos y liquidación a choferes;
-- comisión de plataforma;
-- cálculo de tarifa real con peajes/tiempo/demanda;
-- geocodificación por texto y búsqueda de direcciones;
-- verificación documental real;
-- SOS, compartir viaje y contactos de confianza;
-- notificaciones push;
-- calificaciones mutuas;
-- recuperación de cuenta y MFA para administración;
-- Redis/pub-sub si se replica FastAPI en varios servidores;
-- migraciones Alembic;
-- almacenamiento de documentos en objeto/S3;
-- observabilidad, backups y alertas;
-- HTTPS y secretos gestionados;
-- pruebas de carga y revisión de seguridad;
-- análisis jurídico, fiscal, privacidad y regulación aplicable.
-
-## Producción recomendada
-
-Mantener Docker es conveniente. Para la primera publicación real conviene separar:
-
-```text
-VPS/containers: Nginx + FastAPI
-PostgreSQL: servicio administrado o servidor privado
-Routing: OSRM/Valhalla propio
-TLS: dominio + HTTPS
-Backups: automáticos y externos
-```
-
-No expongas PostgreSQL a Internet y cambia todas las credenciales de `.env` antes de desplegar.

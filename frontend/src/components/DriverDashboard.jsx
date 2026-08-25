@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import useRealtime from "../useRealtime";
+import ChatBox from "./ChatBox";
+import DriverDocuments from "./DriverDocuments";
 import MapPicker from "./MapPicker";
 import RideHistory from "./RideHistory";
 
@@ -13,26 +15,29 @@ export default function DriverDashboard({ user, onUserChange }) {
   const [history, setHistory] = useState([]);
   const [view, setView] = useState("ride");
   const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
 
   const refresh = useCallback(async () => {
     try {
-      const [current, rides] = await Promise.all([api("/rides/current"), api("/rides/history")]);
+      const [current, rides, me] = await Promise.all([api("/rides/current"), api("/rides/history"), api("/auth/me")]);
       setCurrentRide(current);
       setHistory(rides);
-      if (!current && user.is_online) setAvailable(await api("/rides/available"));
+      onUserChange(me);
+      if (!current && me.is_online) setAvailable(await api("/rides/available"));
       else setAvailable([]);
     } catch (e) {
       setError(e.message);
     }
-  }, [user.is_online]);
+  }, []);
 
-  useRealtime(() => refresh());
+  useRealtime((event) => {
+    if (["ride_update", "location", "sos", "chat"].includes(event.type)) refresh();
+  });
 
   async function sendLocation(point) {
     setLocation(point);
-    try {
-      await api("/location", { method: "PUT", body: JSON.stringify(point) });
-    } catch (_) {}
+    try { await api("/location", { method: "PUT", body: JSON.stringify(point) }); }
+    catch (_) {}
   }
 
   useEffect(() => {
@@ -59,19 +64,16 @@ export default function DriverDashboard({ user, onUserChange }) {
       await api("/driver/online", { method: "PUT", body: JSON.stringify({ is_online: !user.is_online }) });
       onUserChange({ ...user, is_online: !user.is_online });
       setTimeout(refresh, 200);
-    } catch (e) {
-      setError(e.message);
-    }
+    } catch (e) { setError(e.message); }
   }
 
   async function action(rideId, name) {
     try {
       const ride = await api(`/rides/${rideId}/${name}`, { method: "POST" });
       setCurrentRide(name === "complete" || name === "cancel" ? null : ride);
+      if (name === "complete") setMessage("Viaje finalizado. Confirma el cobro desde Historial.");
       await refresh();
-    } catch (e) {
-      setError(e.message);
-    }
+    } catch (e) { setError(e.message); }
   }
 
   const mapOrigin = currentRide ? { lat: currentRide.origin_lat, lng: currentRide.origin_lng } : null;
@@ -84,24 +86,16 @@ export default function DriverDashboard({ user, onUserChange }) {
   return (
     <div className="dashboard-grid">
       <section className="panel map-panel">
-        <MapPicker
-          origin={mapOrigin}
-          destination={mapDestination}
-          currentLocation={location}
-          otherLocation={clientLocation}
-          routePoints={currentRide?.route_points || []}
-          pickMode={null}
-          onPick={() => {}}
-        />
+        <MapPicker origin={mapOrigin} destination={mapDestination} currentLocation={location} otherLocation={clientLocation} routePoints={currentRide?.route_points || []} pickMode={null} onPick={() => {}} />
       </section>
 
       <section className="panel sidebar">
-        <span className="eyebrow">Chofer</span>
+        <span className="eyebrow">Chofer · PWA</span>
         <h2>Hola, {user.name}</h2>
         <div className="vehicle-box">
           <strong>{user.driver_profile?.vehicle_make} {user.driver_profile?.vehicle_model}</strong>
           <span>{user.driver_profile?.vehicle_color} · {user.driver_profile?.plate}</span>
-          <span>{user.driver_profile?.is_verified ? "Chofer verificado ✓" : "Verificación administrativa pendiente"}</span>
+          <span>{user.driver_profile?.is_verified ? "Chofer verificado ✓" : "Verificación pendiente: sube tus documentos"}</span>
           <span>Calificación: {user.driver_profile?.rating?.toFixed?.(1) || "5.0"}</span>
         </div>
 
@@ -109,52 +103,60 @@ export default function DriverDashboard({ user, onUserChange }) {
           {user.is_online ? "En línea · dejar de recibir viajes" : "Desconectado · ponerme en línea"}
         </button>
 
-        <div className="segmented compact-tabs">
+        <div className="segmented compact-tabs multi-tabs">
           <button className={view === "ride" ? "active" : ""} onClick={() => setView("ride")}>Operación</button>
+          <button className={view === "documents" ? "active" : ""} onClick={() => setView("documents")}>Documentos</button>
           <button className={view === "history" ? "active" : ""} onClick={() => setView("history")}>Historial</button>
         </div>
 
-        {view === "history" ? <RideHistory rides={history} role="DRIVER" /> : currentRide ? (
-          <ActiveDriverRide ride={currentRide} action={action} />
+        {view === "documents" && <DriverDocuments />}
+        {view === "history" && <RideHistory rides={history} role="DRIVER" onChange={refresh} />}
+        {view === "ride" && (currentRide ? (
+          <ActiveDriverRide ride={currentRide} user={user} action={action} />
         ) : (
           <>
             <h3>Solicitudes sin asignar</h3>
+            {!user.driver_profile?.is_verified && <p className="warning-note">Para operar debes tener identificación, licencia y tarjeta de circulación verificadas por administración.</p>}
             {!user.is_online && <p className="muted">Ponte en línea para recibir asignaciones automáticas.</p>}
-            {user.is_online && available.length === 0 && <p className="muted">No hay viajes pendientes. El sistema te asignará automáticamente el más cercano cuando aparezca.</p>}
+            {user.is_online && available.length === 0 && <p className="muted">No hay viajes pendientes. El sistema te asignará automáticamente el más cercano.</p>}
             <div className="ride-list">
               {available.map((ride) => (
                 <article key={ride.id} className="ride-request">
                   <div>
                     <strong>{ride.client.name}</strong>
                     <span>{ride.origin_zone} → {ride.destination_zone}</span>
-                    <span>{ride.distance_km} km · ${ride.estimated_fare.toFixed(2)} MXN</span>
+                    <span>{ride.distance_km} km · ${ride.estimated_fare.toFixed(2)} MXN · {ride.payment_method}</span>
                   </div>
                   <button className="primary" onClick={() => action(ride.id, "accept")}>Aceptar</button>
                 </article>
               ))}
             </div>
           </>
-        )}
+        ))}
 
+        {message && <div className="success">{message}</div>}
         {error && <div className="error">{error}</div>}
       </section>
     </div>
   );
 }
 
-function ActiveDriverRide({ ride, action }) {
+function ActiveDriverRide({ ride, user, action }) {
   return (
     <div className="ride-card">
       <div className="status-pill">{ride.status}</div>
       <h3>Viaje #{ride.id}</h3>
       <div className="driver-info">
         <strong>Cliente: {ride.client.name}</strong>
-        <span>{ride.client.phone}</span>
+        <a href={`tel:${ride.client.phone}`}>Llamar al cliente</a>
         <span>{ride.origin_zone} → {ride.destination_zone}</span>
         <span>{ride.distance_km} km · {ride.estimated_minutes} min</span>
         <span>${ride.estimated_fare.toFixed(2)} MXN · {ride.fare_type}</span>
+        <span>Pago: {ride.payment_method} · {ride.passenger_count} pasajero(s)</span>
+        {ride.trip_notes && <span>Nota: {ride.trip_notes}</span>}
         <span>Asignación: {ride.assigned_by === "AUTO" ? "automática" : "manual"}</span>
       </div>
+      {["ACCEPTED", "IN_PROGRESS"].includes(ride.status) && <ChatBox rideId={ride.id} currentUserId={user.id} />}
       {ride.status === "ACCEPTED" && <button className="primary" onClick={() => action(ride.id, "start")}>Iniciar viaje</button>}
       {ride.status === "IN_PROGRESS" && <button className="primary" onClick={() => action(ride.id, "complete")}>Finalizar viaje</button>}
       {ride.status === "ACCEPTED" && <button className="danger" onClick={() => action(ride.id, "cancel")}>Cancelar</button>}
