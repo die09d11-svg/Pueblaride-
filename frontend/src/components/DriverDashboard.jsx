@@ -7,10 +7,22 @@ import MapPicker from "./MapPicker";
 import RideHistory from "./RideHistory";
 import MapsActions from "./MapsActions";
 
-const fallback = { lat: 19.0520, lng: -98.2130 };
+const DRIVER_MAX_ONLINE_ACCURACY_M = 200;
+const GPS_MAX_USABLE_ACCURACY_M = 500;
+const GPS_MAX_AGE_MS = 30000;
+
+function usablePosition(pos) {
+  const accuracy = Number(pos?.coords?.accuracy ?? Infinity);
+  const age = Date.now() - Number(pos?.timestamp || 0);
+  if (!Number.isFinite(pos?.coords?.latitude) || !Number.isFinite(pos?.coords?.longitude)) return null;
+  if (!Number.isFinite(accuracy) || accuracy > GPS_MAX_USABLE_ACCURACY_M || age > GPS_MAX_AGE_MS) return null;
+  return { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy_m: accuracy };
+}
 
 export default function DriverDashboard({ user, onUserChange }) {
   const [location, setLocation] = useState(null);
+  const [locationAccuracy, setLocationAccuracy] = useState(null);
+  const [gpsMessage, setGpsMessage] = useState("Buscando GPS…");
   const [currentRide, setCurrentRide] = useState(null);
   const [liveClientLocation, setLiveClientLocation] = useState(null);
   const [available, setAvailable] = useState([]);
@@ -51,20 +63,29 @@ export default function DriverDashboard({ user, onUserChange }) {
   });
 
   async function sendLocation(point) {
-    setLocation(point);
+    setLocation({ lat: point.lat, lng: point.lng });
+    setLocationAccuracy(point.accuracy_m ?? null);
+    setGpsMessage(point.accuracy_m != null ? `GPS activo · precisión ±${Math.round(point.accuracy_m)} m` : "GPS activo");
     try { await api("/location", { method: "PUT", body: JSON.stringify(point) }); }
     catch (_) {}
   }
 
   useEffect(() => {
     if (!navigator.geolocation) {
-      sendLocation(fallback);
+      setGpsMessage("Este dispositivo no ofrece geolocalización. No puedes ponerte en línea sin una ubicación real.");
       return undefined;
     }
     const watch = navigator.geolocation.watchPosition(
-      (pos) => sendLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy_m: pos.coords.accuracy }),
-      () => setLocation((current) => current || fallback),
-      { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+      (pos) => {
+        const point = usablePosition(pos);
+        if (!point) {
+          setGpsMessage("La ubicación recibida es demasiado imprecisa o antigua. Esperando una lectura GPS mejor…");
+          return;
+        }
+        sendLocation(point);
+      },
+      () => setGpsMessage("No pudimos obtener tu GPS. Revisa los permisos y activa ubicación precisa."),
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
     );
     return () => navigator.geolocation.clearWatch(watch);
   }, []);
@@ -76,6 +97,10 @@ export default function DriverDashboard({ user, onUserChange }) {
   }, [refresh]);
 
   async function toggleOnline() {
+    if (!user.is_online && (!location || locationAccuracy == null || locationAccuracy > DRIVER_MAX_ONLINE_ACCURACY_M)) {
+      setError(`Necesitamos una ubicación reciente con precisión de ±${DRIVER_MAX_ONLINE_ACCURACY_M} m o mejor antes de ponerte en línea.`);
+      return;
+    }
     try {
       await api("/driver/online", { method: "PUT", body: JSON.stringify({ is_online: !user.is_online }) });
       onUserChange({ ...user, is_online: !user.is_online });
@@ -103,7 +128,7 @@ export default function DriverDashboard({ user, onUserChange }) {
   return (
     <div className="dashboard-grid">
       <section className="panel map-panel">
-        <MapPicker origin={mapOrigin} destination={mapDestination} currentLocation={location} currentLabel="Tu ubicación (chofer)" otherLocation={clientLocation} otherLabel="Cliente en tiempo real" routePoints={currentRide?.route_points || []} pickMode={null} onPick={() => {}} />
+        <MapPicker origin={mapOrigin} destination={mapDestination} currentLocation={location} currentAccuracyM={locationAccuracy} currentLabel="Tu ubicación (chofer)" otherLocation={clientLocation} otherLabel="Cliente en tiempo real" routePoints={currentRide?.route_points || []} pickMode={null} onPick={() => {}} />
       </section>
 
       <section className="panel sidebar">
@@ -119,6 +144,7 @@ export default function DriverDashboard({ user, onUserChange }) {
         <button className={user.is_online ? "online-button online" : "online-button"} onClick={toggleOnline}>
           {user.is_online ? "En línea · dejar de recibir viajes" : "Desconectado · ponerme en línea"}
         </button>
+        <div className={locationAccuracy != null && locationAccuracy <= DRIVER_MAX_ONLINE_ACCURACY_M ? "pickup-confirmed" : "warning-note"}>{gpsMessage}</div>
 
         <div className="segmented compact-tabs multi-tabs">
           <button className={view === "ride" ? "active" : ""} onClick={() => setView("ride")}>Operación</button>

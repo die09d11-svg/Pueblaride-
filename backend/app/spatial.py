@@ -26,6 +26,9 @@ _NEARBY_DRIVERS_SQL = text(
     WHERE u.role = 'DRIVER'
       AND u.is_online IS TRUE
       AND dp.is_verified IS TRUE
+      AND ul.accuracy_m IS NOT NULL
+      AND ul.accuracy_m <= :max_accuracy_m
+      AND ul.updated_at >= CURRENT_TIMESTAMP - (:max_age_seconds * INTERVAL '1 second')
       AND ST_DWithin(
             ST_SetSRID(ST_MakePoint(ul.lng, ul.lat), 4326)::geography,
             origin.geog,
@@ -41,6 +44,9 @@ def nearby_verified_driver_distances(
     lat: float,
     lng: float,
     radius_km: float,
+    *,
+    max_age_seconds: int = 90,
+    max_accuracy_m: float = 200.0,
 ) -> list[tuple[int, float]] | None:
     """Devuelve ``(driver_id, distance_km)`` o ``None`` fuera de PostgreSQL."""
     if db.get_bind().dialect.name != "postgresql":
@@ -48,6 +54,9 @@ def nearby_verified_driver_distances(
 
     rows = db.execute(
         _NEARBY_DRIVERS_SQL,
-        {"lat": lat, "lng": lng, "radius_m": radius_km * 1000.0},
+        {
+            "lat": lat, "lng": lng, "radius_m": radius_km * 1000.0,
+            "max_age_seconds": max_age_seconds, "max_accuracy_m": max_accuracy_m,
+        },
     ).all()
     return [(int(row.driver_id), float(row.distance_km)) for row in rows]

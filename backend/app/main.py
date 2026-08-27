@@ -57,8 +57,8 @@ from .schemas import (
     VerifyDriverRequest,
 )
 from .security import create_access_token, decode_access_token, hash_password, verify_password
-from .seed import seed_demo_data, seed_reference_data
-from .services import haversine_km, should_mark_driver_arrived
+from .seed import sanitize_legacy_demo_locations, seed_demo_data, seed_reference_data
+from .services import haversine_km, is_location_operational, should_mark_driver_arrived
 from .spatial import nearby_verified_driver_distances
 from .stage3 import router as stage3_router
 from .tracking import build_live_tracking
@@ -98,6 +98,7 @@ async def lifespan(_: FastAPI):
                     connection.execute(text("ALTER TYPE ride_status ADD VALUE IF NOT EXISTS 'DRIVER_ARRIVED'"))
                 with engine.begin() as connection:
                     connection.execute(text("ALTER TABLE rides ADD COLUMN IF NOT EXISTS arrived_at TIMESTAMP"))
+                    connection.execute(text("ALTER TABLE user_locations ADD COLUMN IF NOT EXISTS accuracy_m DOUBLE PRECISION"))
                     connection.execute(text("DROP INDEX IF EXISTS uq_active_driver_ride"))
                     connection.execute(text("DROP INDEX IF EXISTS uq_active_client_ride"))
                     connection.execute(text(
@@ -138,6 +139,7 @@ async def lifespan(_: FastAPI):
         seed_reference_data(db)
         if settings.demo_data:
             seed_demo_data(db)
+            sanitize_legacy_demo_locations(db)
     finally:
         db.close()
 
@@ -154,7 +156,7 @@ async def lifespan(_: FastAPI):
         await manager.stop()
 
 
-app = FastAPI(title=settings.app_name, version="3.7.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="3.7.1", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -195,7 +197,9 @@ def auto_assign_ride(db: Session, ride: Ride) -> User | None:
     # En PostgreSQL/PostGIS el filtrado geográfico se hace dentro de SQL. En
     # SQLite/pruebas se conserva el cálculo Haversine como fallback portable.
     spatial_candidates = nearby_verified_driver_distances(
-        db, ride.origin_lat, ride.origin_lng, settings.auto_assign_radius_km
+        db, ride.origin_lat, ride.origin_lng, settings.auto_assign_radius_km,
+        max_age_seconds=settings.driver_location_max_age_seconds,
+        max_accuracy_m=settings.driver_online_max_accuracy_m,
     )
     if spatial_candidates is not None:
         candidates = [(distance, driver_id) for driver_id, distance in spatial_candidates]
@@ -208,6 +212,12 @@ def auto_assign_ride(db: Session, ride: Ride) -> User | None:
         candidates = []
         for driver in drivers:
             if not driver.location or not driver.driver_profile or not driver.driver_profile.is_verified:
+                continue
+            if not is_location_operational(
+                driver.location.updated_at, driver.location.accuracy_m,
+                max_age_seconds=settings.driver_location_max_age_seconds,
+                max_accuracy_m=settings.driver_online_max_accuracy_m,
+            ):
                 continue
             distance = haversine_km(ride.origin_lat, ride.origin_lng, driver.location.lat, driver.location.lng)
             if distance <= settings.auto_assign_radius_km:
@@ -228,6 +238,12 @@ def auto_assign_ride(db: Session, ride: Ride) -> User | None:
 
 def auto_assign_pending_to_driver(db: Session, driver: User) -> Ride | None:
     if not driver.location or not driver.driver_profile or not driver.driver_profile.is_verified or driver_has_active_ride(db, driver.id):
+        return None
+    if not is_location_operational(
+        driver.location.updated_at, driver.location.accuracy_m,
+        max_age_seconds=settings.driver_location_max_age_seconds,
+        max_accuracy_m=settings.driver_online_max_accuracy_m,
+    ):
         return None
     pending = db.scalars(
         select(Ride).where(Ride.status == RideStatus.REQUESTED).order_by(Ride.created_at.asc()).limit(100)
@@ -395,7 +411,7 @@ async def scheduled_dispatch_loop():
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": settings.app_name, "version": "3.7.0"}
+    return {"status": "ok", "service": settings.app_name, "version": "3.7.1"}
 
 
 @app.post("/api/auth/register", response_model=TokenResponse, status_code=201)
@@ -488,11 +504,12 @@ def update_location(
 ):
     location = db.scalar(select(UserLocation).where(UserLocation.user_id == user.id))
     if location is None:
-        location = UserLocation(user_id=user.id, lat=payload.lat, lng=payload.lng)
+        location = UserLocation(user_id=user.id, lat=payload.lat, lng=payload.lng, accuracy_m=payload.accuracy_m)
         db.add(location)
     else:
         location.lat = payload.lat
         location.lng = payload.lng
+        location.accuracy_m = payload.accuracy_m
         location.updated_at = datetime.utcnow()
 
     ride_query = select(Ride).where(active_ride_query(user)).order_by(Ride.created_at.desc())
@@ -550,6 +567,16 @@ def set_online(
 ):
     if payload.is_online and (not user.driver_profile or not user.driver_profile.is_verified):
         raise HTTPException(status_code=403, detail="Tu expediente debe estar verificado antes de operar")
+    if payload.is_online:
+        if not user.location or not is_location_operational(
+            user.location.updated_at, user.location.accuracy_m,
+            max_age_seconds=settings.driver_location_max_age_seconds,
+            max_accuracy_m=settings.driver_online_max_accuracy_m,
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Necesitamos una ubicación GPS reciente con precisión de ±{settings.driver_online_max_accuracy_m:.0f} m o mejor antes de ponerte en línea",
+            )
     user.is_online = payload.is_online
     assigned = None
     if payload.is_online:
@@ -577,6 +604,12 @@ def nearby_drivers(
     result = []
     for driver in drivers:
         if not driver.location or driver_has_active_ride(db, driver.id):
+            continue
+        if not is_location_operational(
+            driver.location.updated_at, driver.location.accuracy_m,
+            max_age_seconds=settings.driver_location_max_age_seconds,
+            max_accuracy_m=settings.driver_online_max_accuracy_m,
+        ):
             continue
         distance = haversine_km(lat, lng, driver.location.lat, driver.location.lng)
         if distance <= radius_km:

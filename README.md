@@ -1,8 +1,19 @@
-# Puebla Ride v3.7
+# Puebla Ride v3.7.1
 
 Aplicación full-stack tipo Uber/DiDi enfocada en Puebla capital, municipios y recorridos intermunicipales. Esta etapa convierte el prototipo web en una **PWA instalable** y añade funciones operativas necesarias para una prueba de campo controlada: direcciones, viajes programados, pagos manuales, comisión, seguridad, chat, calificaciones, expediente documental y despliegue HTTPS.
 
 > **Alcance real:** es una plataforma funcional para desarrollo, demostración y piloto controlado. Antes de transportar pasajeros de forma comercial deben resolverse regulación, seguros, privacidad, contratos, soporte 24/7, pagos reales, infraestructura con SLA y revisión profesional de seguridad.
+
+## Corrección de geolocalización v3.7.1
+
+- Se eliminaron las coordenadas ficticias usadas como fallback en Puebla capital.
+- Si el navegador no entrega una ubicación válida, la app **no inventa ni publica una ubicación**; pide ajustar el origen manualmente.
+- El cliente sólo acepta lecturas recientes con precisión reportada de hasta 500 m y espera hasta 20 s por una lectura de ±150 m o mejor antes de confirmar automáticamente.
+- El mapa muestra el radio de precisión GPS alrededor del marcador.
+- Los choferes no pueden ponerse en línea sin una posición reciente y precisión de ±200 m o mejor.
+- PostgreSQL guarda `accuracy_m` y el matching excluye ubicaciones antiguas o imprecisas.
+- Las ubicaciones demo antiguas exactas de Puebla se eliminan automáticamente al arrancar y los choferes demo quedan offline hasta recibir GPS real.
+
 
 ## Novedades de v3.7
 

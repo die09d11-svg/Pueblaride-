@@ -103,3 +103,14 @@ def test_live_tracking_in_progress_recalculates_destination(monkeypatch):
     assert live["destination_eta_minutes"] == 19
     assert live["driver_distance_to_destination_km"] == 12.4
     assert live["pickup_eta_minutes"] is None
+
+
+def test_location_operational_requires_recent_accurate_sample():
+    from datetime import datetime, timedelta
+    from app.services import is_location_operational
+
+    now = datetime(2026, 8, 27, 16, 0, 0)
+    assert is_location_operational(now - timedelta(seconds=20), 18, now=now, max_age_seconds=90, max_accuracy_m=200)
+    assert not is_location_operational(now - timedelta(seconds=120), 18, now=now, max_age_seconds=90, max_accuracy_m=200)
+    assert not is_location_operational(now - timedelta(seconds=20), 900, now=now, max_age_seconds=90, max_accuracy_m=200)
+    assert not is_location_operational(now - timedelta(seconds=20), None, now=now, max_age_seconds=90, max_accuracy_m=200)

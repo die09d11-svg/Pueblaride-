@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     routing_timeout_seconds: float = 5.0
     geocoding_url: str = "https://nominatim.openstreetmap.org"
     geocoding_timeout_seconds: float = 5.0
-    geocoding_user_agent: str = "PueblaRide/3.7"
+    geocoding_user_agent: str = "PueblaRide/3.7.1"
     redis_url: str | None = None
 
     auto_assign_radius_km: float = 35.0
@@ -31,6 +31,8 @@ class Settings(BaseSettings):
 
     driver_arrival_radius_m: float = 70.0
     driver_arrival_max_accuracy_m: float = 120.0
+    driver_online_max_accuracy_m: float = 200.0
+    driver_location_max_age_seconds: int = 90
     pickup_boarding_buffer_minutes: int = 2
     database_startup_retries: int = 40
     database_startup_retry_seconds: float = 2.0

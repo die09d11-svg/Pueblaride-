@@ -7,7 +7,21 @@ import MapPicker from "./MapPicker";
 import RideHistory from "./RideHistory";
 import SafetyPanel from "./SafetyPanel";
 
-const fallback = { lat: 19.0414, lng: -98.2063 };
+const GPS_CONFIRM_ACCURACY_M = 150;
+const GPS_MAX_USABLE_ACCURACY_M = 500;
+const GPS_MAX_AGE_MS = 30000;
+
+function usablePosition(pos) {
+  const accuracy = Number(pos?.coords?.accuracy ?? Infinity);
+  const age = Date.now() - Number(pos?.timestamp || 0);
+  if (!Number.isFinite(pos?.coords?.latitude) || !Number.isFinite(pos?.coords?.longitude)) return null;
+  if (!Number.isFinite(accuracy) || accuracy > GPS_MAX_USABLE_ACCURACY_M) return null;
+  if (age > GPS_MAX_AGE_MS) return null;
+  return {
+    point: { lat: pos.coords.latitude, lng: pos.coords.longitude },
+    accuracy,
+  };
+}
 
 function defaultScheduleValue() {
   const d = new Date(Date.now() + 60 * 60 * 1000);
@@ -24,6 +38,9 @@ function formatClock(value) {
 
 export default function ClientDashboard({ user }) {
   const [clientLocation, setClientLocation] = useState(null);
+  const [clientLocationAccuracy, setClientLocationAccuracy] = useState(null);
+  const [detectingLocation, setDetectingLocation] = useState(false);
+  const [locationQualityMessage, setLocationQualityMessage] = useState("");
   const [locationCandidate, setLocationCandidate] = useState(null);
   const [locationPromptOpen, setLocationPromptOpen] = useState(false);
   const [originConfirmed, setOriginConfirmed] = useState(false);
@@ -54,6 +71,8 @@ export default function ClientDashboard({ user }) {
   const lastEtaRefreshRef = useRef(0);
   const initialLocationRequestedRef = useRef(false);
   const announcedDriverRef = useRef(null);
+  const locationDetectionWatchRef = useRef(null);
+  const locationDetectionTimerRef = useRef(null);
 
   useEffect(() => {
     currentRideRef.current = currentRide;
@@ -114,6 +133,7 @@ export default function ClientDashboard({ user }) {
 
   async function publishClientLocation(point, accuracyM = null) {
     setClientLocation(point);
+    setClientLocationAccuracy(accuracyM);
     try {
       await api("/location", {
         method: "PUT",
@@ -122,29 +142,75 @@ export default function ClientDashboard({ user }) {
     } catch (_) {}
   }
 
+  function stopLocationDetection() {
+    if (locationDetectionWatchRef.current != null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(locationDetectionWatchRef.current);
+      locationDetectionWatchRef.current = null;
+    }
+    if (locationDetectionTimerRef.current) {
+      clearTimeout(locationDetectionTimerRef.current);
+      locationDetectionTimerRef.current = null;
+    }
+    setDetectingLocation(false);
+  }
+
   function detectMyLocation({ askConfirmation = true } = {}) {
+    stopLocationDetection();
+    setError("");
+    setLocationQualityMessage("");
+
     if (!navigator.geolocation) {
-      setClientLocation(fallback);
+      setClientLocation(null);
+      setClientLocationAccuracy(null);
+      setLocationCandidate(null);
       setError("Este dispositivo no ofrece geolocalización. Marca manualmente el punto de recogida en el mapa.");
       setPickMode("origin");
       return;
     }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const point = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        publishClientLocation(point, pos.coords.accuracy);
-        if (askConfirmation && !currentRideRef.current) {
-          setLocationCandidate(point);
-          setLocationPromptOpen(true);
-        }
-      },
-      () => {
-        setClientLocation(fallback);
-        setError("No pudimos obtener tu GPS. Marca el punto de recogida manualmente en el mapa.");
-        setPickMode("origin");
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 2000 }
+
+    setDetectingLocation(true);
+    let best = null;
+
+    const accept = (sample) => {
+      stopLocationDetection();
+      publishClientLocation(sample.point, sample.accuracy);
+      setLocationQualityMessage(`Precisión aproximada del GPS: ±${Math.round(sample.accuracy)} m.`);
+      if (askConfirmation && !currentRideRef.current) {
+        setLocationCandidate({ ...sample.point, accuracy: sample.accuracy });
+        setLocationPromptOpen(true);
+      }
+    };
+
+    const onPosition = (pos) => {
+      const sample = usablePosition(pos);
+      if (!sample) return;
+      if (!best || sample.accuracy < best.accuracy) best = sample;
+      if (sample.accuracy <= GPS_CONFIRM_ACCURACY_M) accept(sample);
+    };
+
+    const onError = () => {
+      if (best) {
+        accept(best);
+        return;
+      }
+      stopLocationDetection();
+      setClientLocation(null);
+      setClientLocationAccuracy(null);
+      setLocationCandidate(null);
+      setError("No pudimos obtener una ubicación GPS confiable. No se usó ninguna ubicación de respaldo. Marca tu punto de recogida manualmente.");
+      setPickMode("origin");
+    };
+
+    locationDetectionWatchRef.current = navigator.geolocation.watchPosition(
+      onPosition,
+      onError,
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
     );
+
+    locationDetectionTimerRef.current = setTimeout(() => {
+      if (best) accept(best);
+      else onError();
+    }, 20000);
   }
 
   function confirmCurrentLocation() {
@@ -177,15 +243,18 @@ export default function ClientDashboard({ user }) {
     detectMyLocation({ askConfirmation: !currentRideRef.current });
   }, [initialRideLoaded]);
 
+  useEffect(() => () => stopLocationDetection(), []);
+
   useEffect(() => {
     if (!currentRide || !navigator.geolocation) return undefined;
     const watch = navigator.geolocation.watchPosition(
-      (pos) => publishClientLocation(
-        { lat: pos.coords.latitude, lng: pos.coords.longitude },
-        pos.coords.accuracy
-      ),
+      (pos) => {
+        const sample = usablePosition(pos);
+        if (!sample) return;
+        publishClientLocation(sample.point, sample.accuracy);
+      },
       () => {},
-      { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
     );
     return () => navigator.geolocation.clearWatch(watch);
   }, [currentRide?.id]);
@@ -323,6 +392,7 @@ export default function ClientDashboard({ user }) {
           origin={mapOrigin}
           destination={mapDestination}
           currentLocation={clientLocation}
+          currentAccuracyM={clientLocationAccuracy}
           currentLabel="Tu ubicación actual"
           otherLocation={driverLocation}
           otherLabel="Chofer en tiempo real"
@@ -360,7 +430,7 @@ export default function ClientDashboard({ user }) {
               <div className="location-confirmation">
                 <strong>¿Esta es la ubicación correcta para recogerte?</strong>
                 <span>GPS: {locationCandidate.lat.toFixed(6)}, {locationCandidate.lng.toFixed(6)}</span>
-                <small>Revisa el marcador en el mapa antes de confirmar.</small>
+                <small>Precisión estimada: ±{Math.round(locationCandidate.accuracy || 0)} m. Revisa el marcador antes de confirmar.</small>
                 <div className="location-confirmation-actions">
                   <button className="primary" onClick={confirmCurrentLocation}>Sí, recogerme aquí</button>
                   <button className="secondary" onClick={adjustPickupLocation}>No, ajustar en mapa</button>
@@ -374,7 +444,8 @@ export default function ClientDashboard({ user }) {
               <button className={pickMode === "origin" ? "active" : ""} onClick={() => setPickMode("origin")}>Ajustar recogida</button>
               <button className={pickMode === "destination" ? "active" : ""} onClick={() => setPickMode("destination")}>Marcar destino</button>
             </div>
-            <button className="secondary" onClick={() => detectMyLocation({ askConfirmation: true })}>Detectar mi ubicación otra vez</button>
+            <button className="secondary" disabled={detectingLocation} onClick={() => detectMyLocation({ askConfirmation: true })}>{detectingLocation ? "Buscando GPS preciso…" : "Detectar mi ubicación otra vez"}</button>
+            {locationQualityMessage && <div className="muted">{locationQualityMessage}</div>}
             {originConfirmed && <div className="pickup-confirmed">✓ Punto de recogida confirmado</div>}
 
             <div className="trip-options">
