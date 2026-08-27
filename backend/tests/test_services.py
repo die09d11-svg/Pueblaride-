@@ -31,3 +31,75 @@ def test_driver_arrival_geofence():
     assert should_mark_driver_arrived(35, None, 70, 120)
     assert not should_mark_driver_arrived(95, 12, 70, 120)
     assert not should_mark_driver_arrived(35, 300, 70, 120)
+
+
+def test_live_tracking_to_pickup_uses_driver_position(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from app.models import RideStatus
+    from app.routing import RouteResult
+    import app.tracking as tracking
+
+    monkeypatch.setattr(
+        tracking,
+        "get_route",
+        lambda *_args: RouteResult(3.2, 8, [[19.05, -98.21], [19.04, -98.20]], "test"),
+    )
+    now = datetime(2026, 8, 27, 16, 0, tzinfo=timezone.utc)
+    ride = SimpleNamespace(
+        id=10,
+        status=RideStatus.ACCEPTED,
+        origin_lat=19.04,
+        origin_lng=-98.20,
+        destination_lat=18.91,
+        destination_lng=-98.43,
+        estimated_minutes=25,
+        routing_source="osrm",
+        arrived_at=None,
+        driver_id=2,
+        driver=SimpleNamespace(location=SimpleNamespace(lat=19.05, lng=-98.21, updated_at=now.replace(tzinfo=None))),
+        client=SimpleNamespace(location=SimpleNamespace(lat=19.0401, lng=-98.2001, updated_at=now.replace(tzinfo=None))),
+    )
+    live = tracking.build_live_tracking(ride, now=now)
+    assert live["active_leg"] == "TO_PICKUP"
+    assert live["pickup_eta_minutes"] == 8
+    assert live["driver_distance_to_pickup_km"] == 3.2
+    assert live["destination_eta_minutes"] == 8 + 2 + 25
+    assert live["route_points"][0] == [19.05, -98.21]
+    assert live["client_distance_to_pickup_m"] < 100
+
+
+def test_live_tracking_in_progress_recalculates_destination(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from app.models import RideStatus
+    from app.routing import RouteResult
+    import app.tracking as tracking
+
+    monkeypatch.setattr(
+        tracking,
+        "get_route",
+        lambda *_args: RouteResult(12.4, 19, [[19.02, -98.22], [18.91, -98.43]], "test"),
+    )
+    now = datetime(2026, 8, 27, 16, 0, tzinfo=timezone.utc)
+    ride = SimpleNamespace(
+        id=11,
+        status=RideStatus.IN_PROGRESS,
+        origin_lat=19.04,
+        origin_lng=-98.20,
+        destination_lat=18.91,
+        destination_lng=-98.43,
+        estimated_minutes=30,
+        routing_source="osrm",
+        arrived_at=None,
+        driver_id=2,
+        driver=SimpleNamespace(location=SimpleNamespace(lat=19.02, lng=-98.22, updated_at=now.replace(tzinfo=None))),
+        client=SimpleNamespace(location=SimpleNamespace(lat=19.02, lng=-98.22, updated_at=now.replace(tzinfo=None))),
+    )
+    live = tracking.build_live_tracking(ride, now=now)
+    assert live["active_leg"] == "TO_DESTINATION"
+    assert live["destination_eta_minutes"] == 19
+    assert live["driver_distance_to_destination_km"] == 12.4
+    assert live["pickup_eta_minutes"] is None

@@ -160,6 +160,28 @@ class NearbyDriver(BaseModel):
     rating: float = 5.0
 
 
+class RideLiveOut(BaseModel):
+    ride_id: int
+    status: RideStatus
+    active_leg: str
+    driver_lat: float | None = None
+    driver_lng: float | None = None
+    driver_location_updated_at: datetime | None = None
+    client_lat: float | None = None
+    client_lng: float | None = None
+    client_location_updated_at: datetime | None = None
+    client_distance_to_pickup_m: float | None = None
+    driver_distance_to_pickup_km: float | None = None
+    driver_distance_to_destination_km: float | None = None
+    pickup_eta_minutes: int | None = None
+    pickup_eta_at: datetime | None = None
+    destination_eta_minutes: int | None = None
+    destination_eta_at: datetime | None = None
+    routing_source: str | None = None
+    route_points: list[list[float]] = Field(default_factory=list)
+    generated_at: datetime
+
+
 class MessageResponse(BaseModel):
     message: str
 

@@ -12,6 +12,7 @@ const fallback = { lat: 19.0520, lng: -98.2130 };
 export default function DriverDashboard({ user, onUserChange }) {
   const [location, setLocation] = useState(null);
   const [currentRide, setCurrentRide] = useState(null);
+  const [liveClientLocation, setLiveClientLocation] = useState(null);
   const [available, setAvailable] = useState([]);
   const [history, setHistory] = useState([]);
   const [view, setView] = useState("ride");
@@ -23,6 +24,11 @@ export default function DriverDashboard({ user, onUserChange }) {
       const [current, rides, me] = await Promise.all([api("/rides/current"), api("/rides/history"), api("/auth/me")]);
       setCurrentRide(current);
       setHistory(rides);
+      if (current?.client?.lat != null && current?.client?.lng != null) {
+        setLiveClientLocation({ lat: current.client.lat, lng: current.client.lng });
+      } else if (!current) {
+        setLiveClientLocation(null);
+      }
       onUserChange(me);
       if (!current && me.is_online) setAvailable(await api("/rides/available"));
       else setAvailable([]);
@@ -32,7 +38,16 @@ export default function DriverDashboard({ user, onUserChange }) {
   }, []);
 
   useRealtime((event) => {
-    if (["ride_update", "location", "sos", "chat", "notification"].includes(event.type)) refresh();
+    if (event.type === "ride_taken") {
+      setAvailable((items) => items.filter((ride) => ride.id !== event.ride_id));
+      if (event.assigned_driver_id === user.id) refresh();
+      return;
+    }
+    if (event.type === "location" && currentRide && event.ride_id === currentRide.id && event.user_id === currentRide.client?.id) {
+      setLiveClientLocation({ lat: event.lat, lng: event.lng });
+      return;
+    }
+    if (["ride_update", "sos", "chat", "notification"].includes(event.type)) refresh();
   });
 
   async function sendLocation(point) {
@@ -79,15 +94,16 @@ export default function DriverDashboard({ user, onUserChange }) {
 
   const mapOrigin = currentRide ? { lat: currentRide.origin_lat, lng: currentRide.origin_lng } : null;
   const mapDestination = currentRide ? { lat: currentRide.destination_lat, lng: currentRide.destination_lng } : null;
-  const clientLocation = useMemo(() => {
+  const persistedClientLocation = useMemo(() => {
     const c = currentRide?.client;
     return c?.lat != null && c?.lng != null ? { lat: c.lat, lng: c.lng } : null;
   }, [currentRide]);
+  const clientLocation = liveClientLocation || persistedClientLocation;
 
   return (
     <div className="dashboard-grid">
       <section className="panel map-panel">
-        <MapPicker origin={mapOrigin} destination={mapDestination} currentLocation={location} otherLocation={clientLocation} routePoints={currentRide?.route_points || []} pickMode={null} onPick={() => {}} />
+        <MapPicker origin={mapOrigin} destination={mapDestination} currentLocation={location} currentLabel="Tu ubicación (chofer)" otherLocation={clientLocation} otherLabel="Cliente en tiempo real" routePoints={currentRide?.route_points || []} pickMode={null} onPick={() => {}} />
       </section>
 
       <section className="panel sidebar">

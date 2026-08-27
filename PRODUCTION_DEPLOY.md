@@ -1,4 +1,4 @@
-# Despliegue de Puebla Ride v3.6
+# Despliegue de Puebla Ride v3.7
 
 La ruta recomendada es **PWA pública → Cloudflare → Caddy/HTTPS → Docker Compose en Ubuntu → FastAPI/PostgreSQL/PostGIS/Redis**.
 
@@ -56,4 +56,4 @@ Vuelve a ejecutar el script PowerShell con los mismos parámetros. Los datos est
 
 ## Routing/geocoding
 
-Los endpoints públicos de OSRM/Nominatim son sólo un valor inicial de piloto. Para uso comercial sostenido configura `ROUTING_URL` y `GEOCODING_URL` hacia servicios propios o proveedores con SLA. v3.6 elimina el autocompletado por pulsación y usa búsqueda explícita con caché Redis para reducir consultas.
+Los endpoints públicos de OSRM/Nominatim son sólo un valor inicial de piloto. Para uso comercial sostenido configura `ROUTING_URL` y `GEOCODING_URL` hacia servicios propios o proveedores con SLA. v3.7 elimina el autocompletado por pulsación y usa búsqueda explícita con caché Redis para reducir consultas.

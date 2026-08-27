@@ -1,8 +1,35 @@
-# Puebla Ride v3.6
+# Puebla Ride v3.7
 
 Aplicación full-stack tipo Uber/DiDi enfocada en Puebla capital, municipios y recorridos intermunicipales. Esta etapa convierte el prototipo web en una **PWA instalable** y añade funciones operativas necesarias para una prueba de campo controlada: direcciones, viajes programados, pagos manuales, comisión, seguridad, chat, calificaciones, expediente documental y despliegue HTTPS.
 
 > **Alcance real:** es una plataforma funcional para desarrollo, demostración y piloto controlado. Antes de transportar pasajeros de forma comercial deben resolverse regulación, seguros, privacidad, contratos, soporte 24/7, pagos reales, infraestructura con SLA y revisión profesional de seguridad.
+
+## Novedades de v3.7
+
+### Seguimiento real del chofer
+- El cliente recibe cada posición GPS del chofer por WebSocket y el marcador se mueve sin recargar la pantalla.
+- El seguimiento funciona mientras el chofer va por el cliente y durante `IN_PROGRESS`.
+- Nuevo endpoint `GET /api/rides/{id}/live` con la posición más reciente de cliente/chofer, distancia al punto de recogida, ruta activa y ETAs.
+- La ruta visible cambia dinámicamente: chofer → recogida antes de abordar y chofer → destino durante el viaje.
+
+### Confirmación del punto de recogida
+- Se eliminó el botón **Mi ubicación en Maps**.
+- Al obtener GPS, la app pregunta **“¿Esta es la ubicación correcta para recogerte?”**.
+- El cliente puede confirmar ese punto o elegir **No, ajustar en mapa**.
+- El origen no se considera válido hasta que el cliente lo confirma o lo selecciona manualmente.
+- La posición real del cliente continúa actualizándose por GPS sin mover silenciosamente el punto de recogida ya confirmado.
+
+### ETA dinámico
+- Mientras el chofer va por el cliente se recalcula su ETA al punto de recogida usando la posición actual del chofer y el motor de ruteo configurado.
+- Se muestra una hora estimada de llegada del chofer y una hora estimada de llegada al destino.
+- Durante el viaje el ETA a destino se vuelve a calcular desde la posición actual del chofer.
+- La app muestra si el cliente se alejó del punto de recogida confirmado.
+- Los timestamps de seguimiento usan UTC explícito y se presentan en la hora local del dispositivo.
+
+### Exclusión inmediata al aceptar
+- El bloqueo SQL existente sigue impidiendo que dos choferes tomen el mismo viaje.
+- Al aceptarse/asignarse un viaje, el backend emite `ride_taken` por WebSocket a los demás choferes conectados para retirarlo inmediatamente de sus listas.
+- El cliente recibe una notificación persistente con **nombre del chofer, vehículo, placa y calificación**.
 
 ## Novedades de v3.6
 
@@ -342,18 +369,18 @@ PAYMENTS_MODE=manual
 CARD_PAYMENTS_ENABLED=false
 ```
 
-## Persistencia v3.6
+## Persistencia v3.7
 
-V3.6 conserva los volúmenes de v3/v3.5:
+V3.7 conserva los volúmenes usados desde v3:
 
 ```text
 postgres_data_v3
 driver_uploads_v3
 ```
 
-Las actualizaciones v3 → v3.5 → v3.6 conservan la base y aplican las migraciones ligeras al arrancar. Para conservar usuarios, viajes y expedientes **no uses `docker compose down -v`**. Un borrado con `-v` sólo debe hacerse si deliberadamente quieres reiniciar todos los datos de una instalación de pruebas.
+Las actualizaciones v3 → v3.5 → v3.6 → v3.7 conservan la base y aplican las migraciones ligeras al arrancar. Para conservar usuarios, viajes y expedientes **no uses `docker compose down -v`**. Un borrado con `-v` sólo debe hacerse si deliberadamente quieres reiniciar todos los datos de una instalación de pruebas.
 
-## Endpoints de etapa 3 / 3.5 / 3.6
+## Endpoints de etapa 3 / 3.5 / 3.6 / 3.7
 
 ```text
 GET    /api/geocode/search?q=...
@@ -366,6 +393,7 @@ GET    /api/rides/{id}/messages
 POST   /api/rides/{id}/messages
 POST   /api/rides/{id}/rating
 GET    /api/rides/scheduled
+GET    /api/rides/{id}/live
 POST   /api/rides/{id}/payment/confirm
 GET    /api/driver/documents
 POST   /api/driver/documents/{type}
@@ -389,7 +417,7 @@ Los endpoints de v1/v2 permanecen disponibles.
 ## Validaciones realizadas en esta entrega
 
 - compilación de sintaxis Python;
-- 5 pruebas unitarias, incluida la geocerca de llegada;
+- 7 pruebas unitarias, incluidas geocerca y ETA dinámico;
 - prueba integral con base temporal:
   - autenticación;
   - viaje programado;
@@ -410,6 +438,8 @@ Los endpoints de v1/v2 permanecen disponibles.
 - sintaxis JSX/JavaScript comprobada con TypeScript `tsc`;
 - YAML y JSON validados;
 - WebSocket cliente/chofer validado con actualización GPS;
+- evento `ride_taken` validado: el viaje desaparece de otros choferes al aceptarse;
+- integración v3.7 validada: asignación → identidad del chofer → ETA → movimiento GPS → notificación persistente;
 - configuración Redis/PostGIS revisada estáticamente.
 
 El entorno de construcción de esta entrega no dispone del motor Docker y no permitió descargar dependencias NPM, por lo que **no se afirma** que el `docker compose up --build` haya sido ejecutado aquí. Esa es la prueba final a realizar en una máquina con Docker/Internet.
@@ -433,7 +463,7 @@ Prioridades restantes:
 
 ## Git
 
-La etapa 3.6 debe aparecer como un quinto commit sobre los anteriores. Consulta:
+La etapa 3.7 debe aparecer como un sexto commit sobre los anteriores. Consulta:
 
 ```bash
 git log --oneline --decorate

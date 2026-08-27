@@ -30,7 +30,7 @@ from .models import (
     UserLocation,
     UserRole,
 )
-from .presenters import ride_to_dict
+from .presenters import driver_summary, ride_to_dict
 from .pricing import calculate_fare
 from .realtime import manager
 from .notification_service import notify_user
@@ -49,6 +49,7 @@ from .schemas import (
     RideEstimateRequest,
     RideEstimateResponse,
     RideOut,
+    RideLiveOut,
     ServiceAreaOut,
     ServiceAreaUpdate,
     TokenResponse,
@@ -60,6 +61,7 @@ from .seed import seed_demo_data, seed_reference_data
 from .services import haversine_km, should_mark_driver_arrived
 from .spatial import nearby_verified_driver_distances
 from .stage3 import router as stage3_router
+from .tracking import build_live_tracking
 
 
 logger = logging.getLogger("puebla_ride")
@@ -152,7 +154,7 @@ async def lifespan(_: FastAPI):
         await manager.stop()
 
 
-app = FastAPI(title=settings.app_name, version="3.6.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="3.7.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -248,6 +250,24 @@ def auto_assign_pending_to_driver(db: Session, driver: User) -> Ride | None:
     return None
 
 
+async def broadcast_ride_taken(ride_id: int, assigned_driver_id: int | None):
+    """Retira una solicitud aceptada de las pantallas de otros choferes en tiempo real."""
+    db = SessionLocal()
+    try:
+        driver_ids = db.scalars(
+            select(User.id).where(
+                User.role == UserRole.DRIVER,
+                User.is_online.is_(True),
+                User.id != assigned_driver_id if assigned_driver_id is not None else User.id > 0,
+            )
+        ).all()
+    finally:
+        db.close()
+    payload = {"type": "ride_taken", "ride_id": ride_id, "assigned_driver_id": assigned_driver_id}
+    for driver_id in driver_ids:
+        await manager.send_user(driver_id, payload)
+
+
 def queue_ride_notifications(background_tasks: BackgroundTasks, ride: Ride):
     background_tasks.add_task(manager.send_user, ride.client_id, {"type": "ride_update", "ride_id": ride.id, "status": ride.status.value})
     if ride.driver_id:
@@ -258,9 +278,20 @@ def queue_ride_notifications(background_tasks: BackgroundTasks, ride: Ride):
     elif ride.status == RideStatus.REQUESTED:
         background_tasks.add_task(notify_user, ride.client_id, "Buscando chofer", "Estamos buscando un chofer disponible cerca de tu origen.", "RIDE_REQUESTED", ride_id=ride.id)
     elif ride.status == RideStatus.ACCEPTED:
-        background_tasks.add_task(notify_user, ride.client_id, "Chofer asignado", "Tu chofer va en camino al punto de recogida.", "DRIVER_ASSIGNED", ride_id=ride.id)
+        driver = driver_summary(ride.driver) if ride.driver else None
+        if driver:
+            detail = f"{driver['name']} va por ti en {driver.get('vehicle') or 'su vehículo'}, placa {driver.get('plate') or 'por confirmar'}."
+            if driver.get('rating') is not None:
+                detail += f" Calificación {driver['rating']:.1f}."
+        else:
+            detail = "Tu chofer va en camino al punto de recogida."
+        background_tasks.add_task(
+            notify_user, ride.client_id, "Ya tienes chofer", detail, "DRIVER_ASSIGNED",
+            ride_id=ride.id, data={"driver": driver} if driver else None,
+        )
         if ride.driver_id:
             background_tasks.add_task(notify_user, ride.driver_id, "Nuevo viaje asignado", f"Dirígete al punto de recogida del viaje #{ride.id}.", "RIDE_ASSIGNED", ride_id=ride.id)
+            background_tasks.add_task(broadcast_ride_taken, ride.id, ride.driver_id)
     elif ride.status == RideStatus.DRIVER_ARRIVED:
         background_tasks.add_task(notify_user, ride.client_id, "Tu chofer llegó", "El chofer ya se encuentra en el punto de recogida.", "DRIVER_ARRIVED", ride_id=ride.id)
         if ride.driver_id:
@@ -354,6 +385,7 @@ async def scheduled_dispatch_loop():
                         f"Tienes asignado el viaje #{ride.id}; dirígete al punto de recogida.",
                         "RIDE_ASSIGNED", ride_id=ride.id,
                     )
+                    await broadcast_ride_taken(ride.id, ride.driver_id)
         except Exception:
             db.rollback()
             logger.exception("Error en el despachador de viajes programados")
@@ -363,7 +395,7 @@ async def scheduled_dispatch_loop():
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": settings.app_name, "version": "3.6.0"}
+    return {"status": "ok", "service": settings.app_name, "version": "3.7.0"}
 
 
 @app.post("/api/auth/register", response_model=TokenResponse, status_code=201)
@@ -496,6 +528,9 @@ def update_location(
             {
                 "type": "location", "user_id": user.id, "ride_id": ride.id,
                 "lat": payload.lat, "lng": payload.lng,
+                "accuracy_m": payload.accuracy_m,
+                "status": ride.status.value,
+                "updated_at": datetime.utcnow().isoformat(),
                 "distance_to_pickup_m": round(distance_to_pickup_m, 1) if distance_to_pickup_m is not None else None,
             },
         )
@@ -690,6 +725,22 @@ def current_ride(user: User = Depends(get_current_user), db: Session = Depends(g
         .options(*ride_options())
     )
     return ride_to_dict(ride) if ride else None
+
+
+@app.get("/api/rides/{ride_id}/live", response_model=RideLiveOut)
+def live_ride_tracking(
+    ride_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    ride = get_ride_or_404(db, ride_id)
+    if user.role == UserRole.CLIENT and ride.client_id != user.id:
+        raise HTTPException(status_code=403, detail="Este viaje no te pertenece")
+    if user.role == UserRole.DRIVER and ride.driver_id != user.id:
+        raise HTTPException(status_code=403, detail="Este viaje no te pertenece")
+    if user.role not in {UserRole.CLIENT, UserRole.DRIVER, UserRole.ADMIN}:
+        raise HTTPException(status_code=403, detail="Sin acceso al seguimiento")
+    return build_live_tracking(ride)
 
 
 @app.get("/api/rides/history", response_model=list[RideOut])

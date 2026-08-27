@@ -98,7 +98,7 @@ if [[ ! -f "$ENV_FILE" ]]; then
   set_env REDIS_URL "redis://redis:6379/0"
   set_env ROUTING_URL "https://router.project-osrm.org"
   set_env GEOCODING_URL "https://nominatim.openstreetmap.org"
-  set_env GEOCODING_USER_AGENT "PueblaRide/3.6-contacto@${ROOT_DOMAIN}"
+  set_env GEOCODING_USER_AGENT "PueblaRide/3.7-contacto@${ROOT_DOMAIN}"
   set_env AUTO_ASSIGN_RADIUS_KM "35"
   set_env INTERCITY_PER_KM_MXN "12.5"
   set_env INTERCITY_MINIMUM_FARE_MXN "90"

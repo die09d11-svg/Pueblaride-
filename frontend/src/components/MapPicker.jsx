@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import {
   CircleMarker,
   MapContainer,
@@ -31,10 +31,14 @@ function ClickHandler({ mode, onPick }) {
   return null;
 }
 
-function Recenter({ point }) {
+function InitialRecenter({ point }) {
   const map = useMap();
+  const centered = useRef(false);
   useEffect(() => {
-    if (point) map.flyTo([point.lat, point.lng], Math.max(map.getZoom(), 14));
+    if (point && !centered.current) {
+      centered.current = true;
+      map.flyTo([point.lat, point.lng], Math.max(map.getZoom(), 14));
+    }
   }, [point, map]);
   return null;
 }
@@ -43,7 +47,9 @@ export default function MapPicker({
   origin,
   destination,
   currentLocation,
+  currentLabel = "Tu ubicación",
   otherLocation,
+  otherLabel = "Ubicación en tiempo real",
   nearbyDrivers = [],
   routePoints = [],
   pickMode,
@@ -63,15 +69,20 @@ export default function MapPicker({
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
       />
       <ClickHandler mode={pickMode} onPick={onPick} />
-      <Recenter point={currentLocation} />
+      <InitialRecenter point={currentLocation} />
 
-      {origin && <Marker position={[origin.lat, origin.lng]}><Popup>Origen</Popup></Marker>}
+      {origin && <Marker position={[origin.lat, origin.lng]}><Popup>Punto de recogida</Popup></Marker>}
       {destination && <Marker position={[destination.lat, destination.lng]}><Popup>Destino</Popup></Marker>}
       {line.length > 1 && <Polyline positions={line} />}
 
+      {currentLocation && (
+        <CircleMarker center={[currentLocation.lat, currentLocation.lng]} radius={7}>
+          <Popup>{currentLabel}</Popup>
+        </CircleMarker>
+      )}
       {otherLocation && (
-        <CircleMarker center={[otherLocation.lat, otherLocation.lng]} radius={10}>
-          <Popup>Ubicación en tiempo real</Popup>
+        <CircleMarker center={[otherLocation.lat, otherLocation.lng]} radius={11}>
+          <Popup>{otherLabel}</Popup>
         </CircleMarker>
       )}
       {nearbyDrivers.map((driver) => (

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import useRealtime from "../useRealtime";
 import AddressSearch from "./AddressSearch";
@@ -6,7 +6,6 @@ import ChatBox from "./ChatBox";
 import MapPicker from "./MapPicker";
 import RideHistory from "./RideHistory";
 import SafetyPanel from "./SafetyPanel";
-import MapsActions from "./MapsActions";
 
 const fallback = { lat: 19.0414, lng: -98.2063 };
 
@@ -16,7 +15,18 @@ function defaultScheduleValue() {
   return local.toISOString().slice(0, 16);
 }
 
+function formatClock(value) {
+  if (!value) return "—";
+  const text = String(value);
+  const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/.test(text) ? text : `${text}Z`;
+  return new Date(normalized).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" });
+}
+
 export default function ClientDashboard({ user }) {
+  const [clientLocation, setClientLocation] = useState(null);
+  const [locationCandidate, setLocationCandidate] = useState(null);
+  const [locationPromptOpen, setLocationPromptOpen] = useState(false);
+  const [originConfirmed, setOriginConfirmed] = useState(false);
   const [origin, setOrigin] = useState(null);
   const [destination, setDestination] = useState(null);
   const [originAddress, setOriginAddress] = useState("");
@@ -24,6 +34,8 @@ export default function ClientDashboard({ user }) {
   const [pickMode, setPickMode] = useState("destination");
   const [estimate, setEstimate] = useState(null);
   const [currentRide, setCurrentRide] = useState(null);
+  const [liveDriverLocation, setLiveDriverLocation] = useState(null);
+  const [liveTracking, setLiveTracking] = useState(null);
   const [drivers, setDrivers] = useState([]);
   const [history, setHistory] = useState([]);
   const [scheduled, setScheduled] = useState([]);
@@ -36,6 +48,27 @@ export default function ClientDashboard({ user }) {
   const [view, setView] = useState("ride");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [initialRideLoaded, setInitialRideLoaded] = useState(false);
+
+  const currentRideRef = useRef(null);
+  const lastEtaRefreshRef = useRef(0);
+  const initialLocationRequestedRef = useRef(false);
+  const announcedDriverRef = useRef(null);
+
+  useEffect(() => {
+    currentRideRef.current = currentRide;
+  }, [currentRide]);
+
+  const refreshLive = useCallback(async (rideId) => {
+    if (!rideId) return;
+    try {
+      const live = await api(`/rides/${rideId}/live`);
+      setLiveTracking(live);
+      if (live.driver_lat != null && live.driver_lng != null) {
+        setLiveDriverLocation({ lat: live.driver_lat, lng: live.driver_lng });
+      }
+    } catch (_) {}
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
@@ -47,50 +80,132 @@ export default function ClientDashboard({ user }) {
       setCurrentRide(current);
       setHistory(rides);
       setScheduled(planned);
+      if (current?.driver?.lat != null && current?.driver?.lng != null) {
+        setLiveDriverLocation({ lat: current.driver.lat, lng: current.driver.lng });
+      } else if (!current?.driver) {
+        setLiveDriverLocation(null);
+      }
+      if (!current) setLiveTracking(null);
     } catch (e) {
       setError(e.message);
+    } finally {
+      setInitialRideLoaded(true);
     }
   }, []);
 
   useRealtime((event) => {
-    if (["ride_update", "location", "sos", "chat", "notification"].includes(event.type)) refresh();
+    const ride = currentRideRef.current;
+    if (event.type === "location" && ride && event.ride_id === ride.id) {
+      if (ride.driver?.id && event.user_id === ride.driver.id) {
+        setLiveDriverLocation({ lat: event.lat, lng: event.lng });
+        const now = Date.now();
+        if (now - lastEtaRefreshRef.current > 9000) {
+          lastEtaRefreshRef.current = now;
+          refreshLive(ride.id);
+        }
+      }
+      return;
+    }
+    if (["ride_update", "sos", "chat", "notification"].includes(event.type)) {
+      refresh();
+      if (event.ride_id) refreshLive(event.ride_id);
+    }
   });
 
-  async function updateLocation(point, address = "Mi ubicación") {
-    setOrigin(point);
-    setOriginAddress(address);
+  async function publishClientLocation(point, accuracyM = null) {
+    setClientLocation(point);
     try {
-      await api("/location", { method: "PUT", body: JSON.stringify({ lat: point.lat, lng: point.lng }) });
+      await api("/location", {
+        method: "PUT",
+        body: JSON.stringify({ lat: point.lat, lng: point.lng, accuracy_m: accuracyM }),
+      });
     } catch (_) {}
   }
 
-  function useMyLocation() {
-    if (!navigator.geolocation) return updateLocation(fallback, "Ubicación aproximada en Puebla");
+  function detectMyLocation({ askConfirmation = true } = {}) {
+    if (!navigator.geolocation) {
+      setClientLocation(fallback);
+      setError("Este dispositivo no ofrece geolocalización. Marca manualmente el punto de recogida en el mapa.");
+      setPickMode("origin");
+      return;
+    }
     navigator.geolocation.getCurrentPosition(
-      (pos) => updateLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude }, "Mi ubicación actual"),
-      () => updateLocation(fallback, "Ubicación aproximada en Puebla"),
-      { enableHighAccuracy: true, timeout: 8000 }
+      (pos) => {
+        const point = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        publishClientLocation(point, pos.coords.accuracy);
+        if (askConfirmation && !currentRideRef.current) {
+          setLocationCandidate(point);
+          setLocationPromptOpen(true);
+        }
+      },
+      () => {
+        setClientLocation(fallback);
+        setError("No pudimos obtener tu GPS. Marca el punto de recogida manualmente en el mapa.");
+        setPickMode("origin");
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 2000 }
     );
   }
 
+  function confirmCurrentLocation() {
+    if (!locationCandidate) return;
+    setOrigin(locationCandidate);
+    setOriginAddress("Ubicación actual confirmada");
+    setOriginConfirmed(true);
+    setLocationPromptOpen(false);
+    setPickMode("destination");
+    setMessage("Punto de recogida confirmado. Ahora selecciona tu destino.");
+  }
+
+  function adjustPickupLocation() {
+    setOrigin(null);
+    setOriginAddress("");
+    setOriginConfirmed(false);
+    setLocationPromptOpen(false);
+    setPickMode("origin");
+    setMessage("Toca en el mapa el punto exacto donde quieres que te recojan.");
+  }
+
   useEffect(() => {
-    useMyLocation();
     refresh();
     api("/payments/config").then(setPaymentConfig).catch(() => {});
   }, [refresh]);
 
   useEffect(() => {
+    if (!initialRideLoaded || initialLocationRequestedRef.current) return;
+    initialLocationRequestedRef.current = true;
+    detectMyLocation({ askConfirmation: !currentRideRef.current });
+  }, [initialRideLoaded]);
+
+  useEffect(() => {
     if (!currentRide || !navigator.geolocation) return undefined;
     const watch = navigator.geolocation.watchPosition(
-      (pos) => api("/location", {
-        method: "PUT",
-        body: JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy_m: pos.coords.accuracy }),
-      }).catch(() => {}),
+      (pos) => publishClientLocation(
+        { lat: pos.coords.latitude, lng: pos.coords.longitude },
+        pos.coords.accuracy
+      ),
       () => {},
-      { enableHighAccuracy: true, maximumAge: 4000, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
     );
     return () => navigator.geolocation.clearWatch(watch);
   }, [currentRide?.id]);
+
+  useEffect(() => {
+    if (!currentRide?.id || !["ACCEPTED", "DRIVER_ARRIVED", "IN_PROGRESS"].includes(currentRide.status)) {
+      setLiveTracking(null);
+      return undefined;
+    }
+    refreshLive(currentRide.id);
+    const timer = setInterval(() => refreshLive(currentRide.id), 15000);
+    return () => clearInterval(timer);
+  }, [currentRide?.id, currentRide?.status, refreshLive]);
+
+  useEffect(() => {
+    const driver = currentRide?.driver;
+    if (!driver?.id || announcedDriverRef.current === driver.id) return;
+    announcedDriverRef.current = driver.id;
+    setMessage(`Tu chofer es ${driver.name}. ${driver.vehicle || "Vehículo por confirmar"}${driver.plate ? ` · placa ${driver.plate}` : ""}.`);
+  }, [currentRide?.driver?.id]);
 
   useEffect(() => {
     if (!origin || currentRide) return;
@@ -99,7 +214,7 @@ export default function ClientDashboard({ user }) {
 
   useEffect(() => {
     setEstimate(null);
-    if (!origin || !destination || currentRide) return;
+    if (!origin || !destination || !originConfirmed || currentRide) return;
     const timer = setTimeout(() => {
       api("/rides/estimate", {
         method: "POST",
@@ -113,11 +228,17 @@ export default function ClientDashboard({ user }) {
       }).then(setEstimate).catch((e) => setError(e.message));
     }, 300);
     return () => clearTimeout(timer);
-  }, [origin, destination, currentRide, scheduleEnabled, scheduledFor]);
+  }, [origin, destination, originConfirmed, currentRide, scheduleEnabled, scheduledFor]);
 
   function pick(mode, point) {
     if (currentRide) return;
-    if (mode === "origin") updateLocation(point, `Origen ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`);
+    if (mode === "origin") {
+      setOrigin(point);
+      setOriginAddress(`Punto confirmado ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`);
+      setOriginConfirmed(true);
+      setPickMode("destination");
+      setMessage("Punto de recogida ajustado y confirmado.");
+    }
     if (mode === "destination") {
       setDestination(point);
       setDestinationAddress(`Destino ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`);
@@ -125,15 +246,19 @@ export default function ClientDashboard({ user }) {
   }
 
   function selectAddress(mode, point) {
-    if (mode === "origin") updateLocation(point, point.address);
-    else {
+    if (mode === "origin") {
+      setOrigin({ lat: point.lat, lng: point.lng });
+      setOriginAddress(point.address);
+      setOriginConfirmed(true);
+      setPickMode("destination");
+    } else {
       setDestination({ lat: point.lat, lng: point.lng });
       setDestinationAddress(point.address);
     }
   }
 
   async function requestRide() {
-    if (!origin || !destination) return;
+    if (!origin || !destination || !originConfirmed) return;
     setError("");
     setMessage("");
     try {
@@ -155,7 +280,11 @@ export default function ClientDashboard({ user }) {
         setView("scheduled");
       } else {
         setCurrentRide(ride);
-        setMessage(ride.driver ? "Chofer asignado automáticamente." : "Solicitud creada; esperando un chofer disponible.");
+        if (ride.driver) {
+          setMessage(`Tu chofer es ${ride.driver.name}. ${ride.driver.vehicle || "Vehículo por confirmar"}${ride.driver.plate ? ` · placa ${ride.driver.plate}` : ""}.`);
+        } else {
+          setMessage("Solicitud creada; esperando un chofer disponible.");
+        }
       }
       await refresh();
     } catch (e) {
@@ -175,14 +304,17 @@ export default function ClientDashboard({ user }) {
     }
   }
 
-  const otherLocation = useMemo(() => {
+  const persistedDriverLocation = useMemo(() => {
     const d = currentRide?.driver;
     return d?.lat != null && d?.lng != null ? { lat: d.lat, lng: d.lng } : null;
   }, [currentRide]);
 
+  const driverLocation = liveDriverLocation || persistedDriverLocation;
   const mapOrigin = currentRide ? { lat: currentRide.origin_lat, lng: currentRide.origin_lng } : origin;
   const mapDestination = currentRide ? { lat: currentRide.destination_lat, lng: currentRide.destination_lng } : destination;
-  const routePoints = currentRide?.route_points || estimate?.route_points || [];
+  const routePoints = currentRide && liveTracking?.route_points?.length > 1
+    ? liveTracking.route_points
+    : currentRide?.route_points || estimate?.route_points || [];
 
   return (
     <div className="dashboard-grid">
@@ -190,8 +322,10 @@ export default function ClientDashboard({ user }) {
         <MapPicker
           origin={mapOrigin}
           destination={mapDestination}
-          currentLocation={origin}
-          otherLocation={otherLocation}
+          currentLocation={clientLocation}
+          currentLabel="Tu ubicación actual"
+          otherLocation={driverLocation}
+          otherLabel="Chofer en tiempo real"
           nearbyDrivers={currentRide ? [] : drivers}
           routePoints={routePoints}
           pickMode={currentRide ? null : pickMode}
@@ -213,17 +347,35 @@ export default function ClientDashboard({ user }) {
         {view === "scheduled" && <ScheduledList rides={scheduled} onCancel={cancelRide} />}
         {view === "safety" && <SafetyPanel ride={currentRide} />}
         {view === "ride" && (currentRide ? (
-          <RideStatus ride={currentRide} user={user} currentLocation={origin} onCancel={() => cancelRide()} />
+          <RideStatus
+            ride={currentRide}
+            user={user}
+            liveTracking={liveTracking}
+            driverLocation={driverLocation}
+            onCancel={() => cancelRide()}
+          />
         ) : (
           <>
+            {locationPromptOpen && locationCandidate && (
+              <div className="location-confirmation">
+                <strong>¿Esta es la ubicación correcta para recogerte?</strong>
+                <span>GPS: {locationCandidate.lat.toFixed(6)}, {locationCandidate.lng.toFixed(6)}</span>
+                <small>Revisa el marcador en el mapa antes de confirmar.</small>
+                <div className="location-confirmation-actions">
+                  <button className="primary" onClick={confirmCurrentLocation}>Sí, recogerme aquí</button>
+                  <button className="secondary" onClick={adjustPickupLocation}>No, ajustar en mapa</button>
+                </div>
+              </div>
+            )}
+
             <AddressSearch label="Origen" value={originAddress} placeholder="Calle, colonia o lugar" onSelect={(p) => selectAddress("origin", p)} />
             <AddressSearch label="Destino" value={destinationAddress} placeholder="Ej. Atlixco, CAPU, Angelópolis…" onSelect={(p) => selectAddress("destination", p)} />
             <div className="segmented">
-              <button className={pickMode === "origin" ? "active" : ""} onClick={() => setPickMode("origin")}>Marcar origen</button>
+              <button className={pickMode === "origin" ? "active" : ""} onClick={() => setPickMode("origin")}>Ajustar recogida</button>
               <button className={pickMode === "destination" ? "active" : ""} onClick={() => setPickMode("destination")}>Marcar destino</button>
             </div>
-            <button className="secondary" onClick={useMyLocation}>Usar mi ubicación GPS</button>
-            <MapsActions current={origin} />
+            <button className="secondary" onClick={() => detectMyLocation({ askConfirmation: true })}>Detectar mi ubicación otra vez</button>
+            {originConfirmed && <div className="pickup-confirmed">✓ Punto de recogida confirmado</div>}
 
             <div className="trip-options">
               <label>Pasajeros<select value={passengers} onChange={(e) => setPassengers(e.target.value)}>{[1,2,3,4,5,6].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
@@ -247,7 +399,7 @@ export default function ClientDashboard({ user }) {
                 <small>Ruta: {estimate.routing_source === "osrm" ? "vial" : "aproximación de respaldo"}</small>
               </div>
             )}
-            <button className="primary" disabled={!origin || !destination || !estimate || (scheduleEnabled && !scheduledFor)} onClick={requestRide}>
+            <button className="primary" disabled={!origin || !originConfirmed || !destination || !estimate || (scheduleEnabled && !scheduledFor)} onClick={requestRide}>
               {scheduleEnabled ? "Programar viaje" : "Solicitar viaje"}
             </button>
             <div className="muted">Choferes libres visibles a 40 km: {drivers.length}</div>
@@ -269,31 +421,63 @@ function ScheduledList({ rides, onCancel }) {
   </article>)}</div>;
 }
 
-function RideStatus({ ride, user, currentLocation, onCancel }) {
+function RideStatus({ ride, user, liveTracking, driverLocation, onCancel }) {
   const labels = { REQUESTED: "Buscando chofer", ACCEPTED: "Chofer en camino", DRIVER_ARRIVED: "Tu chofer llegó", IN_PROGRESS: "Viaje en curso" };
-  const driverPoint = ride.driver?.lat != null && ride.driver?.lng != null ? { lat: ride.driver.lat, lng: ride.driver.lng } : null;
+  const clientDistance = liveTracking?.client_distance_to_pickup_m;
   return (
     <div className="ride-card">
       <div className="status-pill">{labels[ride.status] || ride.status}</div>
       <h3>Viaje #{ride.id}</h3>
-      <p>{ride.distance_km} km · {ride.estimated_minutes} min · ${ride.estimated_fare.toFixed(2)} MXN</p>
+      <p>{ride.distance_km} km · tarifa estimada ${ride.estimated_fare.toFixed(2)} MXN</p>
       <p className="muted">{ride.origin_zone} → {ride.destination_zone} · {ride.fare_type}</p>
       <p className="muted">Pago: {ride.payment_method} · {ride.passenger_count} pasajero(s)</p>
       {ride.trip_notes && <p className="trip-note">Nota: {ride.trip_notes}</p>}
+
       {ride.driver ? (
         <>
-          <div className="driver-info">
+          <div className="driver-assigned-card">
+            <span className="eyebrow">Tu chofer</span>
             <strong>{ride.driver.name} {ride.driver.is_verified ? "✓" : ""}</strong>
             <span>{ride.driver.vehicle}</span>
             <span>Placa: {ride.driver.plate}</span>
             <span>Calificación: {ride.driver.rating?.toFixed?.(1) || "—"}</span>
             <a href={`tel:${ride.driver.phone}`}>Llamar al chofer</a>
-            <span>Asignación: {ride.assigned_by === "AUTO" ? "automática" : "manual"}</span>
-            {ride.arrived_at && <span>Llegó: {new Date(ride.arrived_at).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" })}</span>}
           </div>
-          <MapsActions current={currentLocation} target={driverPoint} targetLabel="Ver chofer" />
+
+          <div className="eta-grid">
+            {ride.status === "ACCEPTED" && (
+              <div className="eta-card">
+                <span>Chofer llega aprox.</span>
+                <strong>{formatClock(liveTracking?.pickup_eta_at)}</strong>
+                <small>{liveTracking?.pickup_eta_minutes != null ? `${liveTracking.pickup_eta_minutes} min` : "Calculando…"}</small>
+                {liveTracking?.driver_distance_to_pickup_km != null && <small>{liveTracking.driver_distance_to_pickup_km.toFixed(1)} km hasta recogerte</small>}
+              </div>
+            )}
+            {["ACCEPTED", "DRIVER_ARRIVED", "IN_PROGRESS"].includes(ride.status) && (
+              <div className="eta-card">
+                <span>Llegada al destino aprox.</span>
+                <strong>{formatClock(liveTracking?.destination_eta_at)}</strong>
+                <small>{liveTracking?.destination_eta_minutes != null ? `${liveTracking.destination_eta_minutes} min desde ahora` : "Calculando…"}</small>
+                {liveTracking?.driver_distance_to_destination_km != null && <small>{liveTracking.driver_distance_to_destination_km.toFixed(1)} km restantes</small>}
+              </div>
+            )}
+          </div>
+
+          {driverLocation ? (
+            <div className="live-location-note">
+              <strong>● Chofer visible en tiempo real</strong>
+              <span>El marcador del mapa se actualiza con el GPS del chofer.</span>
+              {liveTracking?.driver_location_updated_at && <small>Última posición: {formatClock(liveTracking.driver_location_updated_at)}</small>}
+            </div>
+          ) : <p className="muted">Esperando la primera posición GPS del chofer…</p>}
+
+          {clientDistance != null && clientDistance > 120 && ["ACCEPTED", "DRIVER_ARRIVED"].includes(ride.status) && (
+            <div className="warning-note">Estás aproximadamente a {Math.round(clientDistance)} m del punto de recogida que confirmaste.</div>
+          )}
+          {ride.arrived_at && <p className="success">El chofer llegó a las {formatClock(ride.arrived_at)}.</p>}
         </>
-      ) : <p className="muted">La solicitud está visible para choferes conectados.</p>}
+      ) : <p className="muted">La solicitud está visible sólo para choferes disponibles. En cuanto uno la tome, verás aquí su nombre, vehículo y placa.</p>}
+
       {ride.driver && ["ACCEPTED", "DRIVER_ARRIVED", "IN_PROGRESS"].includes(ride.status) && <ChatBox rideId={ride.id} currentUserId={user.id} />}
       {["REQUESTED", "ACCEPTED", "DRIVER_ARRIVED"].includes(ride.status) && <button className="danger" onClick={onCancel}>Cancelar viaje</button>}
     </div>

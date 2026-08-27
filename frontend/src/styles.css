@@ -213,3 +213,32 @@ button.compact {
     min-width: 88px;
   }
 }
+
+/* Etapa 3.7: confirmación de recogida, seguimiento vivo y ETA */
+.location-confirmation {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 16px;
+  border: 1px solid #c7d2fe;
+  border-radius: 16px;
+  background: #eef2ff;
+}
+.location-confirmation > span,
+.location-confirmation > small { color: #475569; }
+.location-confirmation-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
+.location-confirmation-actions button { margin: 0; width: 100%; }
+.pickup-confirmed { margin: 10px 0 2px; padding: 10px 12px; border-radius: 11px; background: #ecfdf5; color: #047857; font-size: .84rem; font-weight: 800; }
+.driver-assigned-card { display: grid; gap: 5px; margin: 14px 0; padding: 14px; border-radius: 14px; border: 1px solid #c7d2fe; background: white; }
+.driver-assigned-card > strong { font-size: 1.15rem; }
+.driver-assigned-card > span:not(.eyebrow) { color: #475569; font-size: .86rem; }
+.eta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0; }
+.eta-card { display: grid; gap: 3px; padding: 13px; border-radius: 14px; background: #111827; color: white; }
+.eta-card span { color: #cbd5e1; font-size: .76rem; }
+.eta-card strong { font-size: 1.35rem; }
+.eta-card small { color: #cbd5e1; font-size: .74rem; }
+.live-location-note { display: grid; gap: 3px; padding: 11px 12px; margin: 10px 0; border-radius: 12px; background: #ecfdf5; color: #065f46; }
+.live-location-note span, .live-location-note small { color: #047857; font-size: .78rem; }
+@media (max-width: 600px) {
+  .location-confirmation-actions, .eta-grid { grid-template-columns: 1fr; }
+}

@@ -1,4 +1,4 @@
-# Puebla Ride v3.6 — VPS + Cloudflare + HTTPS desde PowerShell
+# Puebla Ride v3.7 — VPS + Cloudflare + HTTPS desde PowerShell
 
 La compra del dominio y la creación inicial del VPS se hacen en los paneles de los proveedores porque implican cuenta, facturación y aceptación de términos. Después de obtener **un dominio activo en Cloudflare** y **la IP pública de un VPS Ubuntu 24.04**, el despliegue puede hacerse prácticamente completo desde PowerShell.
 
@@ -127,4 +127,4 @@ No ejecuta `docker compose down -v`.
 
 ## 8. Límites del piloto de mapas
 
-El despliegue automático usa como valores iniciales el demo público de OSRM y Nominatim público. Son apropiados sólo para validación/piloto de bajo volumen y no deben considerarse infraestructura comercial con SLA. La búsqueda de direcciones v3.6 es explícita (botón/Enter), no autocompletado, y cachea respuestas en Redis. Antes de cobrar a usuarios conviene migrar routing/geocoding a servicios propios o proveedores con SLA.
+El despliegue automático usa como valores iniciales el demo público de OSRM y Nominatim público. Son apropiados sólo para validación/piloto de bajo volumen y no deben considerarse infraestructura comercial con SLA. La búsqueda de direcciones v3.7 es explícita (botón/Enter), no autocompletado, y cachea respuestas en Redis. Antes de cobrar a usuarios conviene migrar routing/geocoding a servicios propios o proveedores con SLA.
