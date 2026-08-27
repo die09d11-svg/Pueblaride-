@@ -166,9 +166,11 @@ class RideLiveOut(BaseModel):
     active_leg: str
     driver_lat: float | None = None
     driver_lng: float | None = None
+    driver_accuracy_m: float | None = None
     driver_location_updated_at: datetime | None = None
     client_lat: float | None = None
     client_lng: float | None = None
+    client_accuracy_m: float | None = None
     client_location_updated_at: datetime | None = None
     client_distance_to_pickup_m: float | None = None
     driver_distance_to_pickup_km: float | None = None

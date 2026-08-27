@@ -6,8 +6,8 @@ import ChatBox from "./ChatBox";
 import MapPicker from "./MapPicker";
 import RideHistory from "./RideHistory";
 import SafetyPanel from "./SafetyPanel";
+import { browserLooksMobile, consensusLocation, plausibleLiveClientPosition } from "../locationQuality";
 
-const GPS_CONFIRM_ACCURACY_M = 150;
 const GPS_MAX_USABLE_ACCURACY_M = 500;
 const GPS_MAX_AGE_MS = 30000;
 
@@ -20,6 +20,7 @@ function usablePosition(pos) {
   return {
     point: { lat: pos.coords.latitude, lng: pos.coords.longitude },
     accuracy,
+    timestamp: Number(pos?.timestamp || Date.now()),
   };
 }
 
@@ -52,6 +53,7 @@ export default function ClientDashboard({ user }) {
   const [estimate, setEstimate] = useState(null);
   const [currentRide, setCurrentRide] = useState(null);
   const [liveDriverLocation, setLiveDriverLocation] = useState(null);
+  const [liveDriverAccuracy, setLiveDriverAccuracy] = useState(null);
   const [liveTracking, setLiveTracking] = useState(null);
   const [drivers, setDrivers] = useState([]);
   const [history, setHistory] = useState([]);
@@ -73,10 +75,17 @@ export default function ClientDashboard({ user }) {
   const announcedDriverRef = useRef(null);
   const locationDetectionWatchRef = useRef(null);
   const locationDetectionTimerRef = useRef(null);
+  const trustedClientLocationRef = useRef(null);
+  const liveDriverLocationRef = useRef(null);
+  const isMobileDevice = useMemo(() => browserLooksMobile(), []);
 
   useEffect(() => {
     currentRideRef.current = currentRide;
   }, [currentRide]);
+
+  useEffect(() => {
+    liveDriverLocationRef.current = liveDriverLocation;
+  }, [liveDriverLocation]);
 
   const refreshLive = useCallback(async (rideId) => {
     if (!rideId) return;
@@ -85,6 +94,10 @@ export default function ClientDashboard({ user }) {
       setLiveTracking(live);
       if (live.driver_lat != null && live.driver_lng != null) {
         setLiveDriverLocation({ lat: live.driver_lat, lng: live.driver_lng });
+        setLiveDriverAccuracy(live.driver_accuracy_m ?? null);
+      } else {
+        setLiveDriverLocation(null);
+        setLiveDriverAccuracy(null);
       }
     } catch (_) {}
   }, []);
@@ -103,6 +116,7 @@ export default function ClientDashboard({ user }) {
         setLiveDriverLocation({ lat: current.driver.lat, lng: current.driver.lng });
       } else if (!current?.driver) {
         setLiveDriverLocation(null);
+        setLiveDriverAccuracy(null);
       }
       if (!current) setLiveTracking(null);
     } catch (e) {
@@ -117,6 +131,7 @@ export default function ClientDashboard({ user }) {
     if (event.type === "location" && ride && event.ride_id === ride.id) {
       if (ride.driver?.id && event.user_id === ride.driver.id) {
         setLiveDriverLocation({ lat: event.lat, lng: event.lng });
+        setLiveDriverAccuracy(event.accuracy_m ?? null);
         const now = Date.now();
         if (now - lastEtaRefreshRef.current > 9000) {
           lastEtaRefreshRef.current = now;
@@ -169,35 +184,38 @@ export default function ClientDashboard({ user }) {
     }
 
     setDetectingLocation(true);
-    let best = null;
+    const samples = [];
 
-    const accept = (sample) => {
+    const previewCandidate = (sample) => {
       stopLocationDetection();
-      publishClientLocation(sample.point, sample.accuracy);
-      setLocationQualityMessage(`Precisión aproximada del GPS: ±${Math.round(sample.accuracy)} m.`);
-      if (askConfirmation && !currentRideRef.current) {
-        setLocationCandidate({ ...sample.point, accuracy: sample.accuracy });
-        setLocationPromptOpen(true);
-      }
+      setLocationCandidate({ ...sample.point, accuracy: sample.accuracy, sampleCount: sample.sampleCount || 1 });
+      setLocationPromptOpen(Boolean(askConfirmation && !currentRideRef.current));
+      setLocationQualityMessage(
+        `${isMobileDevice ? "Ubicación del dispositivo" : "Ubicación estimada por navegador"}: ±${Math.round(sample.accuracy)} m. `
+        + `${sample.sampleCount || 1} lectura(s) coherente(s).`
+      );
+      // Importante: una posición automática todavía NO se publica al backend.
+      // Sólo se vuelve operativa cuando el usuario confirma el punto.
     };
 
     const onPosition = (pos) => {
       const sample = usablePosition(pos);
       if (!sample) return;
-      if (!best || sample.accuracy < best.accuracy) best = sample;
-      if (sample.accuracy <= GPS_CONFIRM_ACCURACY_M) accept(sample);
+      samples.push(sample);
+      if (samples.length > 8) samples.shift();
+      const consensus = consensusLocation(samples, { mobile: isMobileDevice });
+      if (consensus) previewCandidate(consensus);
     };
 
     const onError = () => {
-      if (best) {
-        accept(best);
+      const consensus = consensusLocation(samples, { mobile: isMobileDevice });
+      if (consensus) {
+        previewCandidate(consensus);
         return;
       }
       stopLocationDetection();
-      setClientLocation(null);
-      setClientLocationAccuracy(null);
       setLocationCandidate(null);
-      setError("No pudimos obtener una ubicación GPS confiable. No se usó ninguna ubicación de respaldo. Marca tu punto de recogida manualmente.");
+      setError("No pudimos obtener una ubicación confiable. No se usó ninguna ubicación de respaldo. Marca tu punto de recogida manualmente.");
       setPickMode("origin");
     };
 
@@ -208,18 +226,22 @@ export default function ClientDashboard({ user }) {
     );
 
     locationDetectionTimerRef.current = setTimeout(() => {
-      if (best) accept(best);
+      const consensus = consensusLocation(samples, { mobile: isMobileDevice });
+      if (consensus) previewCandidate(consensus);
       else onError();
-    }, 20000);
+    }, 22000);
   }
 
   function confirmCurrentLocation() {
     if (!locationCandidate) return;
-    setOrigin(locationCandidate);
+    const point = { lat: locationCandidate.lat, lng: locationCandidate.lng };
+    setOrigin(point);
     setOriginAddress("Ubicación actual confirmada");
     setOriginConfirmed(true);
     setLocationPromptOpen(false);
     setPickMode("destination");
+    trustedClientLocationRef.current = { point, at: Date.now() };
+    publishClientLocation(point, locationCandidate.accuracy ?? null);
     setMessage("Punto de recogida confirmado. Ahora selecciona tu destino.");
   }
 
@@ -228,6 +250,10 @@ export default function ClientDashboard({ user }) {
     setOriginAddress("");
     setOriginConfirmed(false);
     setLocationPromptOpen(false);
+    setLocationCandidate(null);
+    setClientLocation(null);
+    setClientLocationAccuracy(null);
+    trustedClientLocationRef.current = null;
     setPickMode("origin");
     setMessage("Toca en el mapa el punto exacto donde quieres que te recojan.");
   }
@@ -240,8 +266,14 @@ export default function ClientDashboard({ user }) {
   useEffect(() => {
     if (!initialRideLoaded || initialLocationRequestedRef.current) return;
     initialLocationRequestedRef.current = true;
-    detectMyLocation({ askConfirmation: !currentRideRef.current });
-  }, [initialRideLoaded]);
+    if (currentRideRef.current) return;
+    if (!isMobileDevice) {
+      setPickMode("origin");
+      setLocationQualityMessage("En computadora la ubicación puede provenir de Wi‑Fi/red y ser muy aproximada. Puedes marcar tu recogida directamente en el mapa o pulsar Detectar ubicación aproximada.");
+      return;
+    }
+    detectMyLocation({ askConfirmation: true });
+  }, [initialRideLoaded, isMobileDevice]);
 
   useEffect(() => () => stopLocationDetection(), []);
 
@@ -251,12 +283,28 @@ export default function ClientDashboard({ user }) {
       (pos) => {
         const sample = usablePosition(pos);
         if (!sample) return;
+        const ride = currentRideRef.current;
+        if (!plausibleLiveClientPosition({
+          sample,
+          ride,
+          driverLocation: liveDriverLocationRef.current,
+          lastTrusted: trustedClientLocationRef.current,
+        })) {
+          setLocationQualityMessage("Se descartó una lectura de ubicación incoherente con tu viaje. El punto confirmado no cambió.");
+          return;
+        }
+        trustedClientLocationRef.current = { point: sample.point, at: Date.now() };
         publishClientLocation(sample.point, sample.accuracy);
       },
       () => {},
       { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
     );
     return () => navigator.geolocation.clearWatch(watch);
+  }, [currentRide?.id, currentRide?.status]);
+
+  useEffect(() => {
+    setLiveDriverLocation(null);
+    setLiveDriverAccuracy(null);
   }, [currentRide?.id]);
 
   useEffect(() => {
@@ -305,6 +353,10 @@ export default function ClientDashboard({ user }) {
       setOrigin(point);
       setOriginAddress(`Punto confirmado ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`);
       setOriginConfirmed(true);
+      setLocationCandidate(null);
+      setClientLocation(null);
+      setClientLocationAccuracy(null);
+      trustedClientLocationRef.current = null;
       setPickMode("destination");
       setMessage("Punto de recogida ajustado y confirmado.");
     }
@@ -319,6 +371,10 @@ export default function ClientDashboard({ user }) {
       setOrigin({ lat: point.lat, lng: point.lng });
       setOriginAddress(point.address);
       setOriginConfirmed(true);
+      setLocationCandidate(null);
+      setClientLocation(null);
+      setClientLocationAccuracy(null);
+      trustedClientLocationRef.current = null;
       setPickMode("destination");
     } else {
       setDestination({ lat: point.lat, lng: point.lng });
@@ -373,12 +429,7 @@ export default function ClientDashboard({ user }) {
     }
   }
 
-  const persistedDriverLocation = useMemo(() => {
-    const d = currentRide?.driver;
-    return d?.lat != null && d?.lng != null ? { lat: d.lat, lng: d.lng } : null;
-  }, [currentRide]);
-
-  const driverLocation = liveDriverLocation || persistedDriverLocation;
+  const driverLocation = liveDriverLocation;
   const mapOrigin = currentRide ? { lat: currentRide.origin_lat, lng: currentRide.origin_lng } : origin;
   const mapDestination = currentRide ? { lat: currentRide.destination_lat, lng: currentRide.destination_lng } : destination;
   const routePoints = currentRide && liveTracking?.route_points?.length > 1
@@ -393,9 +444,15 @@ export default function ClientDashboard({ user }) {
           destination={mapDestination}
           currentLocation={clientLocation}
           currentAccuracyM={clientLocationAccuracy}
-          currentLabel="Tu ubicación actual"
+          currentLabel="Tu ubicación confirmada"
+          candidateLocation={!currentRide ? locationCandidate : null}
+          candidateAccuracyM={!currentRide ? locationCandidate?.accuracy ?? null : null}
+          candidateLabel={isMobileDevice ? "Ubicación detectada · confirma si es correcta" : "Ubicación estimada por computadora · confirma en el mapa"}
           otherLocation={driverLocation}
+          otherAccuracyM={liveDriverAccuracy}
           otherLabel="Chofer en tiempo real"
+          otherMarkerType={currentRide && driverLocation ? "car" : "point"}
+          followOtherLocation={Boolean(currentRide && driverLocation)}
           nearbyDrivers={currentRide ? [] : drivers}
           routePoints={routePoints}
           pickMode={currentRide ? null : pickMode}
@@ -422,6 +479,7 @@ export default function ClientDashboard({ user }) {
             user={user}
             liveTracking={liveTracking}
             driverLocation={driverLocation}
+            driverAccuracy={liveDriverAccuracy}
             onCancel={() => cancelRide()}
           />
         ) : (
@@ -429,8 +487,9 @@ export default function ClientDashboard({ user }) {
             {locationPromptOpen && locationCandidate && (
               <div className="location-confirmation">
                 <strong>¿Esta es la ubicación correcta para recogerte?</strong>
-                <span>GPS: {locationCandidate.lat.toFixed(6)}, {locationCandidate.lng.toFixed(6)}</span>
-                <small>Precisión estimada: ±{Math.round(locationCandidate.accuracy || 0)} m. Revisa el marcador antes de confirmar.</small>
+                <span>Ubicación detectada: {locationCandidate.lat.toFixed(6)}, {locationCandidate.lng.toFixed(6)}</span>
+                <small>Precisión reportada: ±{Math.round(locationCandidate.accuracy || 0)} m · {locationCandidate.sampleCount || 1} lectura(s) coherente(s).</small>
+                {!isMobileDevice && <small><strong>En computadora puede ser una estimación por Wi‑Fi/red y no un GPS físico.</strong> Si el punto no coincide visualmente con tu ubicación, elige “No, ajustar en mapa”.</small>}
                 <div className="location-confirmation-actions">
                   <button className="primary" onClick={confirmCurrentLocation}>Sí, recogerme aquí</button>
                   <button className="secondary" onClick={adjustPickupLocation}>No, ajustar en mapa</button>
@@ -444,7 +503,7 @@ export default function ClientDashboard({ user }) {
               <button className={pickMode === "origin" ? "active" : ""} onClick={() => setPickMode("origin")}>Ajustar recogida</button>
               <button className={pickMode === "destination" ? "active" : ""} onClick={() => setPickMode("destination")}>Marcar destino</button>
             </div>
-            <button className="secondary" disabled={detectingLocation} onClick={() => detectMyLocation({ askConfirmation: true })}>{detectingLocation ? "Buscando GPS preciso…" : "Detectar mi ubicación otra vez"}</button>
+            <button className="secondary" disabled={detectingLocation} onClick={() => detectMyLocation({ askConfirmation: true })}>{detectingLocation ? "Buscando ubicación…" : isMobileDevice ? "Detectar mi ubicación otra vez" : "Detectar ubicación aproximada"}</button>
             {locationQualityMessage && <div className="muted">{locationQualityMessage}</div>}
             {originConfirmed && <div className="pickup-confirmed">✓ Punto de recogida confirmado</div>}
 
@@ -492,7 +551,7 @@ function ScheduledList({ rides, onCancel }) {
   </article>)}</div>;
 }
 
-function RideStatus({ ride, user, liveTracking, driverLocation, onCancel }) {
+function RideStatus({ ride, user, liveTracking, driverLocation, driverAccuracy, onCancel }) {
   const labels = { REQUESTED: "Buscando chofer", ACCEPTED: "Chofer en camino", DRIVER_ARRIVED: "Tu chofer llegó", IN_PROGRESS: "Viaje en curso" };
   const clientDistance = liveTracking?.client_distance_to_pickup_m;
   return (
@@ -537,7 +596,8 @@ function RideStatus({ ride, user, liveTracking, driverLocation, onCancel }) {
           {driverLocation ? (
             <div className="live-location-note">
               <strong>● Chofer visible en tiempo real</strong>
-              <span>El marcador del mapa se actualiza con el GPS del chofer.</span>
+              <span>El automóvil del mapa se mueve con cada posición reportada por el dispositivo del chofer.</span>
+              <small>Posición: {driverLocation.lat.toFixed(6)}, {driverLocation.lng.toFixed(6)}{driverAccuracy != null ? ` · precisión ±${Math.round(driverAccuracy)} m` : ""}</small>
               {liveTracking?.driver_location_updated_at && <small>Última posición: {formatClock(liveTracking.driver_location_updated_at)}</small>}
             </div>
           ) : <p className="muted">Esperando la primera posición GPS del chofer…</p>}

@@ -8,7 +8,7 @@ import RideHistory from "./RideHistory";
 import MapsActions from "./MapsActions";
 
 const DRIVER_MAX_ONLINE_ACCURACY_M = 200;
-const GPS_MAX_USABLE_ACCURACY_M = 500;
+const GPS_MAX_USABLE_ACCURACY_M = 200;
 const GPS_MAX_AGE_MS = 30000;
 
 function usablePosition(pos) {

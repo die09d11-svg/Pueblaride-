@@ -58,8 +58,8 @@ def test_live_tracking_to_pickup_uses_driver_position(monkeypatch):
         routing_source="osrm",
         arrived_at=None,
         driver_id=2,
-        driver=SimpleNamespace(location=SimpleNamespace(lat=19.05, lng=-98.21, updated_at=now.replace(tzinfo=None))),
-        client=SimpleNamespace(location=SimpleNamespace(lat=19.0401, lng=-98.2001, updated_at=now.replace(tzinfo=None))),
+        driver=SimpleNamespace(location=SimpleNamespace(lat=19.05, lng=-98.21, accuracy_m=14, updated_at=now.replace(tzinfo=None))),
+        client=SimpleNamespace(location=SimpleNamespace(lat=19.0401, lng=-98.2001, accuracy_m=18, updated_at=now.replace(tzinfo=None))),
     )
     live = tracking.build_live_tracking(ride, now=now)
     assert live["active_leg"] == "TO_PICKUP"
@@ -68,6 +68,8 @@ def test_live_tracking_to_pickup_uses_driver_position(monkeypatch):
     assert live["destination_eta_minutes"] == 8 + 2 + 25
     assert live["route_points"][0] == [19.05, -98.21]
     assert live["client_distance_to_pickup_m"] < 100
+    assert live["driver_accuracy_m"] == 14
+    assert live["client_accuracy_m"] == 18
 
 
 def test_live_tracking_in_progress_recalculates_destination(monkeypatch):
@@ -95,8 +97,8 @@ def test_live_tracking_in_progress_recalculates_destination(monkeypatch):
         routing_source="osrm",
         arrived_at=None,
         driver_id=2,
-        driver=SimpleNamespace(location=SimpleNamespace(lat=19.02, lng=-98.22, updated_at=now.replace(tzinfo=None))),
-        client=SimpleNamespace(location=SimpleNamespace(lat=19.02, lng=-98.22, updated_at=now.replace(tzinfo=None))),
+        driver=SimpleNamespace(location=SimpleNamespace(lat=19.02, lng=-98.22, accuracy_m=12, updated_at=now.replace(tzinfo=None))),
+        client=SimpleNamespace(location=SimpleNamespace(lat=19.02, lng=-98.22, accuracy_m=12, updated_at=now.replace(tzinfo=None))),
     )
     live = tracking.build_live_tracking(ride, now=now)
     assert live["active_leg"] == "TO_DESTINATION"
@@ -114,3 +116,32 @@ def test_location_operational_requires_recent_accurate_sample():
     assert not is_location_operational(now - timedelta(seconds=120), 18, now=now, max_age_seconds=90, max_accuracy_m=200)
     assert not is_location_operational(now - timedelta(seconds=20), 900, now=now, max_age_seconds=90, max_accuracy_m=200)
     assert not is_location_operational(now - timedelta(seconds=20), None, now=now, max_age_seconds=90, max_accuracy_m=200)
+
+
+def test_live_tracking_hides_stale_driver_position():
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from app.models import RideStatus
+    import app.tracking as tracking
+
+    now = datetime(2026, 8, 27, 16, 0, tzinfo=timezone.utc)
+    old = (now - timedelta(minutes=5)).replace(tzinfo=None)
+    ride = SimpleNamespace(
+        id=12,
+        status=RideStatus.ACCEPTED,
+        origin_lat=19.04,
+        origin_lng=-98.20,
+        destination_lat=18.91,
+        destination_lng=-98.43,
+        estimated_minutes=30,
+        routing_source="osrm",
+        arrived_at=None,
+        driver_id=2,
+        driver=SimpleNamespace(location=SimpleNamespace(lat=19.02, lng=-98.22, accuracy_m=20, updated_at=old)),
+        client=SimpleNamespace(location=None),
+    )
+    live = tracking.build_live_tracking(ride, now=now)
+    assert live["driver_lat"] is None
+    assert live["driver_lng"] is None
+    assert live["active_leg"] == "WAITING_DRIVER"

@@ -156,7 +156,7 @@ async def lifespan(_: FastAPI):
         await manager.stop()
 
 
-app = FastAPI(title=settings.app_name, version="3.7.1", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="3.7.2", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -411,7 +411,7 @@ async def scheduled_dispatch_loop():
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": settings.app_name, "version": "3.7.1"}
+    return {"status": "ok", "service": settings.app_name, "version": "3.7.2"}
 
 
 @app.post("/api/auth/register", response_model=TokenResponse, status_code=201)
@@ -502,6 +502,11 @@ def update_location(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if user.role == UserRole.DRIVER and (payload.accuracy_m is None or payload.accuracy_m > settings.driver_online_max_accuracy_m):
+        # Una lectura imprecisa no debe reemplazar la última posición fiable del chofer
+        # ni propagarse al mapa del cliente.
+        return {"message": f"Lectura descartada: precisión mayor a ±{settings.driver_online_max_accuracy_m:.0f} m"}
+
     location = db.scalar(select(UserLocation).where(UserLocation.user_id == user.id))
     if location is None:
         location = UserLocation(user_id=user.id, lat=payload.lat, lng=payload.lng, accuracy_m=payload.accuracy_m)

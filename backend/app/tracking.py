@@ -31,15 +31,29 @@ def build_live_tracking(ride: Ride, now: datetime | None = None) -> dict:
     driver_location = ride.driver.location if ride.driver else None
     client_location = ride.client.location if ride.client else None
 
+    # Nunca presentar una posición antigua/imprecisa como "en tiempo real".
+    if driver_location:
+        driver_updated = _utc(driver_location.updated_at)
+        driver_accuracy = getattr(driver_location, "accuracy_m", None)
+        if (
+            driver_updated is None
+            or driver_accuracy is None
+            or driver_accuracy > settings.driver_online_max_accuracy_m
+            or driver_updated < now - timedelta(seconds=settings.driver_location_max_age_seconds)
+        ):
+            driver_location = None
+
     result = {
         "ride_id": ride.id,
         "status": ride.status,
         "active_leg": "WAITING_DRIVER",
         "driver_lat": driver_location.lat if driver_location else None,
         "driver_lng": driver_location.lng if driver_location else None,
+        "driver_accuracy_m": getattr(driver_location, "accuracy_m", None) if driver_location else None,
         "driver_location_updated_at": _utc(driver_location.updated_at) if driver_location else None,
         "client_lat": client_location.lat if client_location else None,
         "client_lng": client_location.lng if client_location else None,
+        "client_accuracy_m": getattr(client_location, "accuracy_m", None) if client_location else None,
         "client_location_updated_at": _utc(client_location.updated_at) if client_location else None,
         "client_distance_to_pickup_m": None,
         "driver_distance_to_pickup_km": None,

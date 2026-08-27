@@ -242,3 +242,17 @@ button.compact {
 @media (max-width: 600px) {
   .location-confirmation-actions, .eta-grid { grid-template-columns: 1fr; }
 }
+
+/* v3.7.2 · seguimiento visual del chofer */
+.live-car-leaflet-icon { background: transparent; border: 0; }
+.live-car-marker {
+  width: 42px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  color: #2563eb;
+  filter: drop-shadow(0 4px 5px rgba(15, 23, 42, .35));
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+.location-confirmation small + small { margin-top: 5px; line-height: 1.35; }
