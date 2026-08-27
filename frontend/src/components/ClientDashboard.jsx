@@ -461,8 +461,18 @@ export default function ClientDashboard({ user }) {
       </section>
 
       <section className="panel sidebar">
-        <span className="eyebrow">Cliente · PWA</span>
-        <h2>Hola, {user.name}</h2>
+        <div className="dashboard-hero client-hero">
+          <div>
+            <span className="eyebrow">Cliente · PWA</span>
+            <h2>Hola, {user.name}</h2>
+            <p>Confirma tu recogida, revisa la tarifa y sigue a tu chofer en tiempo real.</p>
+          </div>
+          <div className="hero-mini-stats">
+            <article className="hero-stat"><strong>{drivers.length}</strong><span>Choferes visibles</span></article>
+            <article className="hero-stat"><strong>{scheduleEnabled ? "Sí" : "No"}</strong><span>Viaje programado</span></article>
+            <article className="hero-stat"><strong>{paymentMethod === "CASH" ? "Efectivo" : paymentMethod === "TRANSFER" ? "Transferencia" : "Tarjeta"}</strong><span>Método de pago</span></article>
+          </div>
+        </div>
         <div className="segmented compact-tabs multi-tabs">
           <button className={view === "ride" ? "active" : ""} onClick={() => setView("ride")}>Viaje</button>
           <button className={view === "scheduled" ? "active" : ""} onClick={() => setView("scheduled")}>Programados</button>
@@ -470,10 +480,10 @@ export default function ClientDashboard({ user }) {
           <button className={view === "history" ? "active" : ""} onClick={() => setView("history")}>Historial</button>
         </div>
 
-        {view === "history" && <RideHistory rides={history} role="CLIENT" onChange={refresh} />}
-        {view === "scheduled" && <ScheduledList rides={scheduled} onCancel={cancelRide} />}
-        {view === "safety" && <SafetyPanel ride={currentRide} />}
-        {view === "ride" && (currentRide ? (
+        {view === "history" && <div className="content-section"><RideHistory rides={history} role="CLIENT" onChange={refresh} /></div>}
+        {view === "scheduled" && <div className="content-section"><ScheduledList rides={scheduled} onCancel={cancelRide} /></div>}
+        {view === "safety" && <div className="content-section"><SafetyPanel ride={currentRide} /></div>}
+        {view === "ride" && <div className="content-section">{currentRide ? (
           <RideStatus
             ride={currentRide}
             user={user}
@@ -534,7 +544,7 @@ export default function ClientDashboard({ user }) {
             </button>
             <div className="muted">Choferes libres visibles a 40 km: {drivers.length}</div>
           </>
-        ))}
+        )}</div>}
 
         {message && <div className="success">{message}</div>}
         {error && <div className="error">{error}</div>}

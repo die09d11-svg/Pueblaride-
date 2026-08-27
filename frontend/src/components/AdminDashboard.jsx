@@ -92,7 +92,7 @@ export default function AdminDashboard({ user }) {
   return (
     <main className="admin-shell">
       <section className="admin-heading">
-        <div><span className="eyebrow">Centro de control v3</span><h2>{user.name}</h2></div>
+        <div className="admin-hero-copy"><span className="eyebrow">Centro de control</span><h2>{user.name}</h2><p>Supervisa la operación, verifica expedientes y revisa el estado del servicio desde un panel más limpio y legible.</p></div>
         <div className="segmented admin-tabs multi-tabs">
           <button className={tab === "summary" ? "active" : ""} onClick={() => setTab("summary")}>Resumen</button>
           <button className={tab === "drivers" ? "active" : ""} onClick={() => setTab("drivers")}>Choferes</button>

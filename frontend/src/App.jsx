@@ -38,8 +38,18 @@ function AuthenticatedApp() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div className="brand-line"><strong>Puebla Ride</strong><span>{roleLabel}</span></div>
-        <div className="topbar-actions"><NotificationCenter /><button className="ghost" onClick={logout}>Cerrar sesión</button></div>
+        <div className="brand-line">
+          <div className="brand-badge">PR</div>
+          <div className="brand-stack">
+            <strong>Puebla Ride</strong>
+            <span>{roleLabel} · movilidad en tiempo real</span>
+          </div>
+        </div>
+        <div className="topbar-actions">
+          <div className="topbar-chip">En servicio</div>
+          <NotificationCenter />
+          <button className="ghost" onClick={logout}>Cerrar sesión</button>
+        </div>
       </header>
       {user.role === "CLIENT" && <ClientDashboard user={user} />}
       {user.role === "DRIVER" && <DriverDashboard user={user} onUserChange={setUser} />}

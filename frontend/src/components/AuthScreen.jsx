@@ -50,57 +50,84 @@ export default function AuthScreen({ onAuthenticated }) {
   return (
     <main className="auth-shell">
       <section className="auth-card">
-        <div>
-          <span className="eyebrow">Movilidad para Puebla</span>
-          <h1>Puebla Ride</h1>
-          <p>Solicita viajes o conéctate como chofer desde una sola plataforma.</p>
-        </div>
+        <div className="auth-layout">
+          <div className="auth-hero">
+            <div>
+              <span className="eyebrow">Movilidad para Puebla</span>
+              <h1>Puebla Ride</h1>
+              <p>Solicita viajes, opera como chofer y administra la plataforma desde una experiencia visual más clara, moderna y cómoda en teléfono o computadora.</p>
+            </div>
 
-        <div className="tabs">
-          <button className={mode === "login" ? "active" : ""} onClick={() => setMode("login")}>Entrar</button>
-          <button className={mode === "register" ? "active" : ""} onClick={() => setMode("register")}>Crear cuenta</button>
-        </div>
+            <div className="hero-feature-grid">
+              <article className="hero-feature">
+                <strong>Seguimiento en vivo</strong>
+                <span>Cliente y chofer ven el avance del viaje con mapa y estados actualizados.</span>
+              </article>
+              <article className="hero-feature">
+                <strong>Ubicación confirmada</strong>
+                <span>La app valida el punto de recogida antes de solicitar el viaje.</span>
+              </article>
+              <article className="hero-feature">
+                <strong>Diseño adaptable</strong>
+                <span>Interfaz optimizada para móvil, escritorio y uso prolongado.</span>
+              </article>
+            </div>
 
-        <form onSubmit={submit} className="form-grid">
-          {mode === "register" && (
-            <>
-              <label>Nombre<input name="name" value={form.name} onChange={change} required /></label>
-              <label>Teléfono<input name="phone" value={form.phone} onChange={change} required /></label>
-            </>
-          )}
-          <label>Correo<input type="email" name="email" value={form.email} onChange={change} required /></label>
-          <label>Contraseña<input type="password" name="password" value={form.password} onChange={change} minLength={8} required /></label>
+            <div className="hero-stats">
+              <div><strong>24/7</strong><span>Disponibilidad del servicio</span></div>
+              <div><strong>ETA</strong><span>Tiempo estimado al instante</span></div>
+              <div><strong>PWA</strong><span>Instalable en teléfono</span></div>
+            </div>
+          </div>
 
-          {mode === "register" && (
-            <>
-              <label className="span-2">Tipo de cuenta
-                <select name="role" value={form.role} onChange={change}>
-                  <option value="CLIENT">Cliente</option>
-                  <option value="DRIVER">Chofer</option>
-                </select>
-              </label>
-              {form.role === "DRIVER" && (
+          <div className="auth-form-panel">
+            <div className="tabs">
+              <button className={mode === "login" ? "active" : ""} onClick={() => setMode("login")}>Entrar</button>
+              <button className={mode === "register" ? "active" : ""} onClick={() => setMode("register")}>Crear cuenta</button>
+            </div>
+
+            <form onSubmit={submit} className="form-grid">
+              {mode === "register" && (
                 <>
-                  <label>Marca<input name="vehicle_make" value={form.vehicle_make} onChange={change} required /></label>
-                  <label>Modelo<input name="vehicle_model" value={form.vehicle_model} onChange={change} required /></label>
-                  <label>Color<input name="vehicle_color" value={form.vehicle_color} onChange={change} required /></label>
-                  <label>Año<input type="number" min="1990" max="2030" name="vehicle_year" value={form.vehicle_year} onChange={change} required /></label>
-                  <label>Placa<input name="plate" value={form.plate} onChange={change} required /></label>
-                  <label>Licencia<input name="license_number" value={form.license_number} onChange={change} required /></label>
+                  <label>Nombre<input name="name" value={form.name} onChange={change} required /></label>
+                  <label>Teléfono<input name="phone" value={form.phone} onChange={change} required /></label>
                 </>
               )}
-            </>
-          )}
+              <label>Correo<input type="email" name="email" value={form.email} onChange={change} required /></label>
+              <label>Contraseña<input type="password" name="password" value={form.password} onChange={change} minLength={8} required /></label>
 
-          {error && <div className="error span-2">{error}</div>}
-          <button className="primary span-2" disabled={busy}>{busy ? "Procesando…" : mode === "login" ? "Iniciar sesión" : "Registrarme"}</button>
-        </form>
+              {mode === "register" && (
+                <>
+                  <label className="span-2">Tipo de cuenta
+                    <select name="role" value={form.role} onChange={change}>
+                      <option value="CLIENT">Cliente</option>
+                      <option value="DRIVER">Chofer</option>
+                    </select>
+                  </label>
+                  {form.role === "DRIVER" && (
+                    <>
+                      <label>Marca<input name="vehicle_make" value={form.vehicle_make} onChange={change} required /></label>
+                      <label>Modelo<input name="vehicle_model" value={form.vehicle_model} onChange={change} required /></label>
+                      <label>Color<input name="vehicle_color" value={form.vehicle_color} onChange={change} required /></label>
+                      <label>Año<input type="number" min="1990" max="2030" name="vehicle_year" value={form.vehicle_year} onChange={change} required /></label>
+                      <label>Placa<input name="plate" value={form.plate} onChange={change} required /></label>
+                      <label>Licencia<input name="license_number" value={form.license_number} onChange={change} required /></label>
+                    </>
+                  )}
+                </>
+              )}
 
-        <div className="demo-box">
-          <strong>Cuentas demo</strong>
-          <span>Cliente: cliente@demo.mx / Demo1234</span>
-          <span>Chofer: chofer@demo.mx / Demo1234</span>
-          <span>Admin: admin@demo.mx / Admin1234</span>
+              {error && <div className="error span-2">{error}</div>}
+              <button className="primary span-2" disabled={busy}>{busy ? "Procesando…" : mode === "login" ? "Iniciar sesión" : "Registrarme"}</button>
+            </form>
+
+            <div className="demo-box">
+              <strong>Cuentas demo</strong>
+              <span>Cliente: cliente@demo.mx / Demo1234</span>
+              <span>Chofer: chofer@demo.mx / Demo1234</span>
+              <span>Admin: admin@demo.mx / Admin1234</span>
+            </div>
+          </div>
         </div>
       </section>
     </main>

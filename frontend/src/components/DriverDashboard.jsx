@@ -132,8 +132,18 @@ export default function DriverDashboard({ user, onUserChange }) {
       </section>
 
       <section className="panel sidebar">
-        <span className="eyebrow">Chofer · PWA</span>
-        <h2>Hola, {user.name}</h2>
+        <div className="dashboard-hero driver-hero">
+          <div>
+            <span className="eyebrow">Chofer · PWA</span>
+            <h2>Hola, {user.name}</h2>
+            <p>Controla tu operación, documentos y viajes desde un panel más claro y visual.</p>
+          </div>
+          <div className="hero-mini-stats">
+            <article className="hero-stat"><strong>{user.is_online ? "En línea" : "Fuera"}</strong><span>Estado actual</span></article>
+            <article className="hero-stat"><strong>{available.length}</strong><span>Solicitudes libres</span></article>
+            <article className="hero-stat"><strong>{currentRide ? `#${currentRide.id}` : "—"}</strong><span>Viaje activo</span></article>
+          </div>
+        </div>
         <div className="vehicle-box">
           <strong>{user.driver_profile?.vehicle_make} {user.driver_profile?.vehicle_model}</strong>
           <span>{user.driver_profile?.vehicle_color} · {user.driver_profile?.plate}</span>
@@ -152,9 +162,9 @@ export default function DriverDashboard({ user, onUserChange }) {
           <button className={view === "history" ? "active" : ""} onClick={() => setView("history")}>Historial</button>
         </div>
 
-        {view === "documents" && <DriverDocuments />}
-        {view === "history" && <RideHistory rides={history} role="DRIVER" onChange={refresh} />}
-        {view === "ride" && (currentRide ? (
+        {view === "documents" && <div className="content-section"><DriverDocuments /></div>}
+        {view === "history" && <div className="content-section"><RideHistory rides={history} role="DRIVER" onChange={refresh} /></div>}
+        {view === "ride" && <div className="content-section">{currentRide ? (
           <ActiveDriverRide ride={currentRide} user={user} action={action} currentLocation={location} />
         ) : (
           <>
@@ -175,7 +185,7 @@ export default function DriverDashboard({ user, onUserChange }) {
               ))}
             </div>
           </>
-        ))}
+        )}</div>}
 
         {message && <div className="success">{message}</div>}
         {error && <div className="error">{error}</div>}
