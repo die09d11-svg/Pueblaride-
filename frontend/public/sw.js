@@ -1,4 +1,4 @@
-const CACHE = "puebla-ride-v380-shell";
+const CACHE = "puebla-ride-v381-shell";
 const SHELL = ["/", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {

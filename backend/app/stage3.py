@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, joinedload
 from .config import settings
 from .db import get_db
 from .deps import get_current_user, require_role
-from .geocoding import search_addresses
+from .geocoding import reverse_geocode, search_addresses
 from .models import (
     ChatMessage,
     DocumentStatus,
@@ -97,6 +97,16 @@ def geocode_search(
     _: User = Depends(get_current_user),
 ):
     return [item.__dict__ for item in search_addresses(q)]
+
+
+@router.get("/geocode/reverse", response_model=GeocodeOut | None)
+def geocode_reverse(
+    lat: float = Query(ge=-90, le=90),
+    lng: float = Query(ge=-180, le=180),
+    _: User = Depends(get_current_user),
+):
+    item = reverse_geocode(lat, lng)
+    return item.__dict__ if item else None
 
 
 @router.get("/payments/config", response_model=PaymentConfigOut)

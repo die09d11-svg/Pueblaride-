@@ -43,6 +43,8 @@ export default function ClientDashboard({ user }) {
   const [detectingLocation, setDetectingLocation] = useState(false);
   const [locationQualityMessage, setLocationQualityMessage] = useState("");
   const [locationCandidate, setLocationCandidate] = useState(null);
+  const [locationCandidateAddress, setLocationCandidateAddress] = useState("");
+  const [resolvingCandidateAddress, setResolvingCandidateAddress] = useState(false);
   const [locationPromptOpen, setLocationPromptOpen] = useState(false);
   const [originConfirmed, setOriginConfirmed] = useState(false);
   const [origin, setOrigin] = useState(null);
@@ -189,11 +191,17 @@ export default function ClientDashboard({ user }) {
     const previewCandidate = (sample) => {
       stopLocationDetection();
       setLocationCandidate({ ...sample.point, accuracy: sample.accuracy, sampleCount: sample.sampleCount || 1 });
+      setLocationCandidateAddress("");
       setLocationPromptOpen(Boolean(askConfirmation && !currentRideRef.current));
       setLocationQualityMessage(
         `${isMobileDevice ? "Ubicación del dispositivo" : "Ubicación estimada por navegador"}: ±${Math.round(sample.accuracy)} m. `
         + `${sample.sampleCount || 1} lectura(s) coherente(s).`
       );
+      setResolvingCandidateAddress(true);
+      api(`/geocode/reverse?lat=${encodeURIComponent(sample.point.lat)}&lng=${encodeURIComponent(sample.point.lng)}`)
+        .then((result) => setLocationCandidateAddress(result?.label || ""))
+        .catch(() => setLocationCandidateAddress(""))
+        .finally(() => setResolvingCandidateAddress(false));
       // Importante: una posición automática todavía NO se publica al backend.
       // Sólo se vuelve operativa cuando el usuario confirma el punto.
     };
@@ -236,7 +244,7 @@ export default function ClientDashboard({ user }) {
     if (!locationCandidate) return;
     const point = { lat: locationCandidate.lat, lng: locationCandidate.lng };
     setOrigin(point);
-    setOriginAddress("Ubicación actual confirmada");
+    setOriginAddress(locationCandidateAddress || "Ubicación actual confirmada");
     setOriginConfirmed(true);
     setLocationPromptOpen(false);
     setPickMode("destination");
@@ -251,6 +259,7 @@ export default function ClientDashboard({ user }) {
     setOriginConfirmed(false);
     setLocationPromptOpen(false);
     setLocationCandidate(null);
+    setLocationCandidateAddress("");
     setClientLocation(null);
     setClientLocationAccuracy(null);
     trustedClientLocationRef.current = null;
@@ -347,13 +356,19 @@ export default function ClientDashboard({ user }) {
     return () => clearTimeout(timer);
   }, [origin, destination, originConfirmed, currentRide, scheduleEnabled, scheduledFor]);
 
-  function pick(mode, point) {
+  async function pick(mode, point) {
     if (currentRide) return;
+    let reverseLabel = "";
+    try {
+      const result = await api(`/geocode/reverse?lat=${encodeURIComponent(point.lat)}&lng=${encodeURIComponent(point.lng)}`);
+      reverseLabel = result?.label || "";
+    } catch (_) {}
     if (mode === "origin") {
       setOrigin(point);
-      setOriginAddress(`Punto confirmado ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`);
+      setOriginAddress(reverseLabel || "Punto de recogida seleccionado en el mapa");
       setOriginConfirmed(true);
       setLocationCandidate(null);
+      setLocationCandidateAddress("");
       setClientLocation(null);
       setClientLocationAccuracy(null);
       trustedClientLocationRef.current = null;
@@ -362,7 +377,7 @@ export default function ClientDashboard({ user }) {
     }
     if (mode === "destination") {
       setDestination(point);
-      setDestinationAddress(`Destino ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`);
+      setDestinationAddress(reverseLabel || "Destino seleccionado en el mapa");
     }
   }
 
@@ -497,7 +512,7 @@ export default function ClientDashboard({ user }) {
             {locationPromptOpen && locationCandidate && (
               <div className="location-confirmation">
                 <strong>¿Esta es la ubicación correcta para recogerte?</strong>
-                <span>Ubicación detectada: {locationCandidate.lat.toFixed(6)}, {locationCandidate.lng.toFixed(6)}</span>
+                <span className="detected-address">{resolvingCandidateAddress ? "Buscando dirección…" : locationCandidateAddress || "Dirección no disponible; revisa el punto en el mapa."}</span>
                 <small>Precisión reportada: ±{Math.round(locationCandidate.accuracy || 0)} m · {locationCandidate.sampleCount || 1} lectura(s) coherente(s).</small>
                 {!isMobileDevice && <small><strong>En computadora puede ser una estimación por Wi‑Fi/red y no un GPS físico.</strong> Si el punto no coincide visualmente con tu ubicación, elige “No, ajustar en mapa”.</small>}
                 <div className="location-confirmation-actions">

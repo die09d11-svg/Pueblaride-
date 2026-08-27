@@ -156,7 +156,7 @@ async def lifespan(_: FastAPI):
         await manager.stop()
 
 
-app = FastAPI(title=settings.app_name, version="3.8.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="3.8.1", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -411,7 +411,7 @@ async def scheduled_dispatch_loop():
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": settings.app_name, "version": "3.8.0"}
+    return {"status": "ok", "service": settings.app_name, "version": "3.8.1"}
 
 
 @app.post("/api/auth/register", response_model=TokenResponse, status_code=201)

@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     routing_timeout_seconds: float = 5.0
     geocoding_url: str = "https://nominatim.openstreetmap.org"
     geocoding_timeout_seconds: float = 5.0
-    geocoding_user_agent: str = "PueblaRide/3.8.0"
+    geocoding_user_agent: str = "PueblaRide/3.8.1"
     redis_url: str | None = None
 
     auto_assign_radius_km: float = 35.0

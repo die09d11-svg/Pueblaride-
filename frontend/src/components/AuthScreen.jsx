@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, setToken } from "../api";
+import InstallPWAButton from "./InstallPWAButton";
 
 const empty = {
   name: "",
@@ -127,6 +128,8 @@ export default function AuthScreen({ onAuthenticated }) {
               <span>Chofer: chofer@demo.mx / Demo1234</span>
               <span>Admin: admin@demo.mx / Admin1234</span>
             </div>
+
+            <InstallPWAButton />
           </div>
         </div>
       </section>

@@ -642,3 +642,81 @@ input, select, textarea {
   .sidebar { padding: 14px; }
   .map-panel { min-height: 300px; }
 }
+
+/* v3.8.1 · dirección legible, login móvil compacto e instalación PWA */
+.detected-address {
+  display: block;
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: rgba(255,255,255,.82);
+  border: 1px solid rgba(99,102,241,.14);
+  color: #0f172a;
+  font-weight: 800;
+  line-height: 1.45;
+}
+.install-pwa-card {
+  margin-top: 14px;
+  padding: 15px;
+  display: grid;
+  gap: 11px;
+  border: 1px solid rgba(59,130,246,.18);
+  border-radius: 18px;
+  background: linear-gradient(135deg, #eff6ff, #ecfeff 60%, #f8fafc);
+  box-shadow: 0 10px 28px rgba(15,23,42,.07);
+}
+.install-pwa-card > div { display: grid; gap: 4px; }
+.install-pwa-card strong { font-size: .98rem; }
+.install-pwa-card small, .install-help { color: #52637b; font-size: .78rem; line-height: 1.4; }
+.install-pwa-card button { width: 100%; margin: 0; }
+.install-help { padding: 8px 10px; border-radius: 11px; background: rgba(255,255,255,.72); }
+
+@media (max-width: 600px) {
+  .auth-layout { gap: 12px; }
+  .auth-hero { gap: 10px; padding: 0; }
+  .auth-hero > div:first-child p { display: none; }
+  .auth-hero h1 { font-size: 2.25rem; margin-bottom: 0; }
+  .hero-feature-grid {
+    display: flex;
+    gap: 10px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+  }
+  .hero-feature-grid::-webkit-scrollbar { display: none; }
+  .hero-feature {
+    min-width: 210px;
+    padding: 12px;
+    border-radius: 16px;
+    scroll-snap-align: start;
+  }
+  .hero-feature span { font-size: .78rem; }
+  .hero-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+  .hero-stats > div { padding: 10px; border-radius: 14px; }
+  .hero-stats strong { font-size: 1rem; }
+  .hero-stats span { font-size: .66rem; }
+  .auth-form-panel { padding: 14px; }
+  .auth-form-panel .tabs { margin: 0 0 14px; }
+  .demo-box { margin-top: 12px; padding: 11px; }
+  .install-pwa-card { margin-top: 10px; padding: 12px; }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .auth-shell { display: block; padding: 8px; }
+  .auth-card { width: min(1080px, 100%); margin: 0 auto; padding: 14px; }
+  .auth-layout { grid-template-columns: minmax(280px, .8fr) minmax(420px, 1.2fr); gap: 14px; }
+  .auth-hero { align-content: start; }
+  .auth-hero > div:first-child p { display: none; }
+  .auth-hero h1 { font-size: 2.1rem; }
+  .hero-feature-grid { grid-template-columns: 1fr; gap: 7px; }
+  .hero-feature { padding: 9px 11px; }
+  .hero-feature span { display: none; }
+  .hero-stats { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .hero-stats > div { padding: 8px; }
+  .auth-form-panel { padding: 12px; }
+  .auth-form-panel .tabs { margin: 0 0 10px; }
+  .demo-box { display: none; }
+  .install-pwa-card { margin-top: 8px; padding: 9px 11px; grid-template-columns: 1fr auto; align-items: center; }
+  .install-pwa-card small { display: none; }
+  .install-pwa-card button { width: auto; }
+}
